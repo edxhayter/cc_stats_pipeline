@@ -138,7 +138,7 @@ reuse benefit to normalizing it out, only an extra join for every query.
 | `match_format` | string enum | `TEST` / `ODI` / `T20` / `T20I` / `FC_LEAGUE` / `LIST_A` / `HUNDRED` — extracted directly from the competition line, not just derived from innings-block count. `T20I` is a real discovery (see Source section), not part of the original 4-value design |
 | `innings_per_team` | int | `1` (limited overs) or `2` (Test/FC) — kept as a simple derived flag alongside `match_format` for downstream logic that just needs the count. Note an innings-victory FC match still has `innings_per_team = 2` here (that's the format's normal rule) even though one team's actual innings count for that specific match was only 1 — this column describes the format, not the realized per-match count |
 | `winning_team_id` | FK → `dim_team`, nullable | null if drawn/no result |
-| `result_type` | string enum | `WIN` / `DRAW` / `TIE` / `NO_RESULT` — `DRAW` confirmed present in real data (9 of 173 files); `TIE`/`NO_RESULT` remain unconfirmed |
+| `result_type` | string enum | `WIN` / `DRAW` / `TIE` / `NO_RESULT` — `DRAW` confirmed present in real data (9 of 173 files); `NO_RESULT` covers "Match abandoned" (4 files by Dec 2026) |
 | `result_margin_type` | string enum, nullable | `RUNS` / `WICKETS` / `INNINGS` — `INNINGS` is a real discovery ("won by an innings and N runs", see Source section), not part of the original design |
 | `result_margin_value` | number, nullable | |
 | `man_of_the_match_id` | FK → `dim_player`, nullable | |

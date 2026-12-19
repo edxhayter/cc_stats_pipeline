@@ -44,7 +44,9 @@ parsed as (
             when result_line ilike '%won by%' then 'WIN'
             when result_line ilike '%draw%' then 'DRAW'
             when result_line ilike '%tied%' then 'TIE'
-            when result_line ilike '%no result%' then 'NO_RESULT'
+            -- "Match abandoned" (4 files: rain, after part of an innings)
+            -- is a no-result in cricket's terms.
+            when result_line ilike '%no result%' or result_line ilike '%abandoned%' then 'NO_RESULT'
             else 'UNKNOWN'
         end as result_type,
         case

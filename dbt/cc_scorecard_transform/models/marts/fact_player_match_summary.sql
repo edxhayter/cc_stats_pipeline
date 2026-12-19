@@ -65,7 +65,9 @@ batting_agg as (
         sum(case when runs >= 50 and runs < 100 then 1 else 0 end) as half_centuries,
         max(batting_match_factor) as batting_match_factor,
         -- first-innings slot: a nightwatchman or reshuffle in the second
-        -- innings doesn't change where the player was picked to bat
+        -- innings doesn't change where the player was picked to bat. NULL
+        -- (via the left join) when the side never batted, e.g. an
+        -- abandoned match where only the opposition got an innings.
         min_by(batting_position, team_innings_number) as batting_position,
         min_by(batting_order_role, team_innings_number) as batting_order_role
     from {{ ref('fact_batting') }}

@@ -333,9 +333,10 @@ models:
         description: >
           The player's slot in their side's first innings of the match
           (where they were picked to bat). Use fact_batting for
-          innings-by-innings positions.
-        tests:
-          - not_null
+          innings-by-innings positions. NULL when the player's side never
+          batted — an abandoned match where only the other side batted
+          (e.g. Ireland v Afghanistan, 5 Aug 2026), so the scorecard has
+          their bowling but no batting card.
       - name: total_balls_bowled
         description: Exact balls bowled in the match; NULL if the player didn't bowl.
       - name: team_match_recency_rank
