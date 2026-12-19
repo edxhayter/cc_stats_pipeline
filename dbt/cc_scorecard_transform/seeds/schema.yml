@@ -16,9 +16,9 @@ seeds:
       for two teams on the same date, or for two countries. A player who
       appears for several teams (O Robinson for Sussex and England) gets
       the same player_name on each row. Same-team pairs are told apart by
-      batting position, which has held in every match so far, and by role:
-      bowling figures go to the 'bowler' row and stumpings to the 'keeper'
-      row. Same-team pairs are labelled with real-world first names; the
+      batting position, which has held in every match so far. Bowling
+      figures go to whichever of the pair is in that match's XI, or to the
+      'bowler' row when both play; stumpings go to the 'keeper' row. Same-team pairs are labelled with real-world first names; the
       rest with the team they were first seen with; that label stays with
       the player if they move.
 
@@ -61,8 +61,9 @@ seeds:
           - not_null
       - name: role
         description: >
-          'bowler' or 'keeper' for a same-team pair; bowling rows and
-          stumpings for that name and team go to this row. Blank otherwise.
+          'bowler' or 'keeper' for a same-team pair. When both play in a
+          match, that match's bowling figures (for 'bowler') or stumpings
+          (for 'keeper') go to this row. Blank otherwise.
         tests:
           - accepted_values:
               arguments:

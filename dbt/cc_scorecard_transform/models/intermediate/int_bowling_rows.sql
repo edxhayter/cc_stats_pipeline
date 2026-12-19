@@ -2,9 +2,11 @@
 --
 -- player_name is resolved through seeds/player_name_overrides, as in
 -- int_batting_rows. Bowling rows have no batting position, so a same-team
--- pair (Sri Lanka's two K Mendis) resolves to the override row marked
--- 'bowler'; a name split by team resolves by bowling_team alone. Same
--- valid_from / valid_to bounds as int_batting_rows.
+-- pair (Sri Lanka's two K Mendis, India's two A Sharma) resolves to
+-- whichever of the pair is in that match's XI (from the batting card);
+-- when both are playing, to the override row marked 'bowler'. A name split
+-- by team resolves by bowling_team alone. Same valid_from / valid_to bounds
+-- as int_batting_rows.
 --
 -- Confirmed fixed-width name column (16 chars, same as batting); the
 -- numeric tail (O, M/D, R, W, Econ) parses cleanly for all 2570 real
@@ -67,6 +69,13 @@ innings_context as (
     from {{ ref('int_innings_totals') }} i
     join {{ ref('int_match_header') }} mh on i.source_file_name = mh.source_file_name
 
+),
+
+match_xi as (
+
+    select distinct source_file_name, batting_team as team, player_name
+    from {{ ref('int_batting_rows') }}
+
 )
 
 select
@@ -98,11 +107,17 @@ select
 from with_position p
 join innings_context ic
     on p.source_file_name = ic.source_file_name and p.block_id = ic.bowling_block_id
-left join (
-    select scorecard_name, team, valid_from, valid_to, player_name
-    from {{ ref('player_name_overrides') }}
-    qualify count(*) over (partition by scorecard_name, team, valid_from) = 1 or role = 'bowler'
-) o
+left join {{ ref('player_name_overrides') }} o
     on p.player_name = o.scorecard_name
     and ic.bowling_team = o.team
     and ic.match_date between o.valid_from and o.valid_to
+left join match_xi x
+    on p.source_file_name = x.source_file_name
+    and ic.bowling_team = x.team
+    and o.player_name = x.player_name
+-- One override row per bowling row: one in this match's XI first, then the
+-- 'bowler' row of a same-team pair.
+qualify row_number() over (
+    partition by p.source_file_name, p.block_id, p.bowling_position
+    order by (x.player_name is not null) desc, (o.role = 'bowler') desc nulls last
+) = 1
