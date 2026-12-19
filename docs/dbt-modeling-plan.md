@@ -78,17 +78,16 @@ changes from "one row per line" to a structured row per entity.**
 - `int_partnerships` — one row per wicket stand × team-innings × match:
   the runs added for each wicket, from consecutive fall-of-wickets deltas.
   **No batter names** — see `fact_partnership` below for why.
-  **Confirmed risk, not just hypothetical:** `int_batting_rows` found
-  retired-hurt genuinely occurs — Sri Lanka's K Mendis is listed twice in
-  the same innings (both innings, in fact) in
-  "25 Jun 2026-WI v SL (1st TST).txt" (6 of 5544 batting rows have
-  `dismissal_type = RETIRED_HURT` overall). The strict batting-position
-  simulation described above will need explicit handling for this exact
-  case when `int_partnerships` is built — a retired batter returning
-  breaks the "next batter in order" assumption. This also means
-  `fact_batting`'s grain (see Marts section) isn't strictly one row per
-  player per team-innings — `batting_position` disambiguates the two
-  stints.
+  Retired-hurt does occur (`dismissal_type = RETIRED_HURT`), and a
+  retired batter returning would break any "next batter in order"
+  simulation. In the data so far, each retired-hurt batter is listed once
+  with "rtrd ht" as their final status, so none returned. Separately, `fact_batting`'s
+  grain (see Marts section) isn't strictly one row per player per
+  team-innings: two players in the same side can share a scorecard name
+  (Sri Lanka's two K Mendis, at 3 and 4; Bangladesh's two S Islam), and
+  `dim_player` keys on name, so they merge into one `player_id`.
+  `batting_position` disambiguates the rows. (This was first put down to a
+  retired-hurt batter being listed twice; the data shows it isn't.)
 - `int_fielding_dismissals` — one row per catch/stumping event, parsed out
   of `dismissal_detail` (`"c Ingram b Kellaway"` → fielder `Ingram`;
   `"st Rizwan b Khan"` → keeper `Rizwan`). Run-outs in this source format
@@ -153,11 +152,10 @@ reuse benefit to normalizing it out, only an extra join for every query.
 
 ### `fact_batting`
 
-Grain: batting stint × team-innings × match — **not strictly player ×
-team-innings × match**. A retired-hurt batter who returns is listed twice
-in the same innings (confirmed in real data, see `int_batting_rows`
-above); `batting_position` is the true disambiguator, not `player_id`
-alone.
+Grain: batting position × team-innings × match — **not strictly player ×
+team-innings × match**. Two players who share a scorecard name resolve to
+one `player_id` (see `int_partnerships` above); `batting_position` is the
+true disambiguator, not `player_id` alone.
 
 | Column | Type | Role | Notes |
 |---|---|---|---|
@@ -167,7 +165,8 @@ alone.
 | `opposition_team_id` | FK → `dim_team` | dimension | denormalized convenience |
 | `team_innings_number` | int (1 or 2) | dimension | which innings **for that team** |
 | `match_innings_sequence` | int (1–4) | dimension | overall chronological order of the innings **within the match** — team A's 1st = 1, team B's 1st = 2, team A's 2nd = 3, team B's 2nd = 4. Distinct from `team_innings_number`; useful for follow-on/declaration-order analysis that per-team numbering alone can't answer |
-| `batting_position` | int | dimension | order in the lineup |
+| `batting_position` | int (1–11) | dimension | order in the scorecard listing for that innings; did-not-bat rows keep their listed position |
+| `batting_order_role` | string enum | dimension | `OPENER` (1–2) / `TOP_ORDER` (3) / `MIDDLE_ORDER` (4–6) / `LOWER_ORDER` (7–11). Middle order stops at 6 to match the batting Match Factor's top-six peer group |
 | `dismissal_type` | string enum | dimension | `CAUGHT` / `BOWLED` / `LBW` / `RUN_OUT` / `STUMPED` / `NOT_OUT` / `DID_NOT_BAT` / `RETIRED_HURT` — same vocabulary as `fact_fielding.dismissal_type` for the overlapping values, since a caught dismissal is the same event in both places. `RETIRED_HURT` is a real discovery (see Source section) |
 | `dismissal_detail` | string, nullable | dimension | raw dismissal text (bowler/fielder) |
 | `did_not_bat` | boolean | dimension | |

@@ -1,10 +1,11 @@
--- Grain is really one row per batting STINT, not strictly one per batter
--- x team-innings x match — a retired-hurt batter who later returns is
--- listed twice in the same innings (confirmed in 1 of 173 real files:
--- Sri Lanka's K Mendis, both innings, "25 Jun 2026-WI v SL (1st TST).txt").
--- batting_position disambiguates the two rows; (player, team_innings,
--- match) alone is not a unique key. Marts layer needs to account for this
--- rather than assume batter uniqueness per innings.
+-- Grain is one row per batting position x team-innings x match: always
+-- 11 rows per innings, numbered in scorecard order. (player_name,
+-- team_innings, match) is NOT a unique key, because two different players
+-- can share a scorecard name in the same side — Sri Lanka's two K Mendis
+-- (at 3 and 4) and Bangladesh's two S Islam. This was once put down to a
+-- retired-hurt batter being listed twice; the data shows retired-hurt
+-- batters appear once. batting_position is the unique part of the key;
+-- marts must not assume one row per player per innings.
 --
 -- Confirmed fixed-width format (checked LENGTH distribution across all
 -- 5544 real batting_data rows, only two values exist): name = columns

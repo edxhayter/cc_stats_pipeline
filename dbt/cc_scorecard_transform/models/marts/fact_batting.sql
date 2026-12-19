@@ -1,7 +1,7 @@
--- Grain: batting stint x team-innings x match (see int_batting_rows —
--- not strictly player x team-innings x match, a retired-hurt batter who
--- returns is listed twice). batting_match_factor is computed at MATCH
--- grain (int_batting_match_factor, aggregated across a player's innings
+-- Grain: batting position x team-innings x match (see int_batting_rows —
+-- not strictly player x team-innings x match, because two players who
+-- share a scorecard name resolve to one player_id). batting_match_factor
+-- is computed at MATCH grain (int_batting_match_factor, aggregated across a player's innings
 -- within the match) and joined in here by (source_file_name, player_name)
 -- — the same value repeats across a player's two innings-rows in a
 -- multi-innings match, since the metric describes their whole-match
@@ -18,6 +18,15 @@ select
     b.team_innings_number,
     b.match_innings_sequence,
     b.batting_position,
+    -- Conventional band for the slot. Middle order stops at 6 to match the
+    -- top-six peer group int_batting_match_factor uses. Did-not-bat rows
+    -- get a band too: it's where they were listed to bat.
+    case
+        when b.batting_position <= 2 then 'OPENER'
+        when b.batting_position = 3 then 'TOP_ORDER'
+        when b.batting_position <= 6 then 'MIDDLE_ORDER'
+        else 'LOWER_ORDER'
+    end as batting_order_role,
     b.dismissal_type,
     b.dismissal_detail,
     b.did_not_bat,

@@ -175,6 +175,7 @@ DIMENSIONS (
     fact_batting.team_innings_number AS fact_batting.team_innings_number,
     fact_batting.match_innings_sequence AS fact_batting.match_innings_sequence,
     fact_batting.batting_position AS fact_batting.batting_position,
+    fact_batting.batting_order_role AS fact_batting.batting_order_role,
     fact_batting.dismissal_type AS fact_batting.dismissal_type,
 
     fact_bowling.team_innings_number AS fact_bowling.team_innings_number,
@@ -312,5 +313,21 @@ AI_VERIFIED_QUERIES (
     team_match_summary_totals AS (
         QUESTION 'What were Hampshire''s total runs, wickets lost, and result against Glamorgan on 1 May 2026?'
         SQL 'SELECT st.team_name, m.match_date, ftms.total_runs, ftms.total_wickets_lost, ftms.total_runs_conceded, ftms.total_wickets_taken, ftms.won FROM fact_team_match_summary AS ftms JOIN summary_teams AS st ON ftms.team_id = st.team_id JOIN dim_match AS m ON ftms.match_id = m.match_id WHERE st.team_name = ''Hampshire'' AND m.match_date = ''2026-05-01'''
+    ),
+    batting_by_position_for_player AS (
+        QUESTION 'What are N Gubbins'' batting figures in each batting position?'
+        SQL 'SELECT b.player_name, fb.batting_position, fb.batting_order_role, COUNT(fb.runs) AS innings, SUM(fb.runs) AS total_runs, SUM(CASE WHEN fb.dismissal_type NOT IN (''NOT_OUT'', ''DID_NOT_BAT'', ''RETIRED_HURT'') THEN 1 ELSE 0 END) AS dismissals, SUM(fb.runs) / NULLIF(SUM(CASE WHEN fb.dismissal_type NOT IN (''NOT_OUT'', ''DID_NOT_BAT'', ''RETIRED_HURT'') THEN 1 ELSE 0 END), 0) AS batting_average, SUM(fb.runs) / NULLIF(SUM(fb.balls_faced), 0) * 100 AS strike_rate FROM fact_batting AS fb JOIN batters AS b ON fb.player_id = b.player_id WHERE b.player_name = ''N Gubbins'' AND fb.dismissal_type <> ''DID_NOT_BAT'' GROUP BY b.player_name, fb.batting_position, fb.batting_order_role ORDER BY fb.batting_position'
+    ),
+    batting_by_order_role_for_player AS (
+        QUESTION 'How does B Stokes score in the middle order compared with the lower order?'
+        SQL 'SELECT b.player_name, fb.batting_order_role, COUNT(fb.runs) AS innings, SUM(fb.runs) AS total_runs, SUM(CASE WHEN fb.dismissal_type NOT IN (''NOT_OUT'', ''DID_NOT_BAT'', ''RETIRED_HURT'') THEN 1 ELSE 0 END) AS dismissals, SUM(fb.runs) / NULLIF(SUM(CASE WHEN fb.dismissal_type NOT IN (''NOT_OUT'', ''DID_NOT_BAT'', ''RETIRED_HURT'') THEN 1 ELSE 0 END), 0) AS batting_average FROM fact_batting AS fb JOIN batters AS b ON fb.player_id = b.player_id WHERE b.player_name = ''B Stokes'' AND fb.dismissal_type <> ''DID_NOT_BAT'' GROUP BY b.player_name, fb.batting_order_role ORDER BY MIN(fb.batting_position)'
+    ),
+    team_players_at_position AS (
+        QUESTION 'Who has batted at No. 3 for Hampshire, and how have they scored there?'
+        SQL 'SELECT b.player_name, COUNT(fb.runs) AS innings, SUM(fb.runs) AS total_runs, SUM(CASE WHEN fb.dismissal_type NOT IN (''NOT_OUT'', ''DID_NOT_BAT'', ''RETIRED_HURT'') THEN 1 ELSE 0 END) AS dismissals, SUM(fb.runs) / NULLIF(SUM(CASE WHEN fb.dismissal_type NOT IN (''NOT_OUT'', ''DID_NOT_BAT'', ''RETIRED_HURT'') THEN 1 ELSE 0 END), 0) AS batting_average FROM fact_batting AS fb JOIN batters AS b ON fb.player_id = b.player_id JOIN batting_teams AS bt ON fb.team_id = bt.team_id WHERE bt.team_name = ''Hampshire'' AND fb.batting_position = 3 AND fb.dismissal_type <> ''DID_NOT_BAT'' GROUP BY b.player_name ORDER BY innings DESC'
+    ),
+    openers_in_most_recent_match AS (
+        QUESTION 'Who opened the batting for Hampshire in their most recent 20 Over Trophy match?'
+        SQL 'SELECT m.match_date, bt.team_name, fb.team_innings_number, fb.batting_position, b.player_name, fb.runs, fb.balls_faced, fb.dismissal_type FROM fact_batting AS fb JOIN batters AS b ON fb.player_id = b.player_id JOIN batting_teams AS bt ON fb.team_id = bt.team_id JOIN dim_match AS m ON fb.match_id = m.match_id WHERE bt.team_name = ''Hampshire'' AND m.match_format = ''T20'' AND fb.batting_order_role = ''OPENER'' AND m.match_date = (SELECT MAX(m2.match_date) FROM fact_batting AS fb2 JOIN batting_teams AS bt2 ON fb2.team_id = bt2.team_id JOIN dim_match AS m2 ON fb2.match_id = m2.match_id WHERE bt2.team_name = ''Hampshire'' AND m2.match_format = ''T20'') ORDER BY fb.team_innings_number, fb.batting_position'
     )
 )

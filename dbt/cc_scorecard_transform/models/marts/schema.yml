@@ -102,8 +102,12 @@ models:
 
   - name: fact_batting
     description: >
-      Grain: batting stint x team-innings x match — not strictly one row
-      per (player, team-innings, match), see int_batting_rows.
+      Grain: batting position x team-innings x match — not strictly one
+      row per (player, team-innings, match), see int_batting_rows.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [match_id, match_innings_sequence, batting_position]
     columns:
       - name: match_id
         tests:
@@ -126,6 +130,26 @@ models:
               arguments:
                 to: ref('dim_team')
                 field: team_id
+      - name: batting_position
+        description: >
+          Where the batter was listed in the scorecard, 1-11 (1 and 2 are
+          the openers). Did-not-bat rows keep their listed position.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+                quote: false
+      - name: batting_order_role
+        description: >
+          Band for batting_position: OPENER (1-2), TOP_ORDER (3),
+          MIDDLE_ORDER (4-6), LOWER_ORDER (7-11). Middle order stops at 6
+          to match the top-six peer group of the batting Match Factor.
+        tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [OPENER, TOP_ORDER, MIDDLE_ORDER, LOWER_ORDER]
       - name: batting_match_factor
         description: >
           NULL for batting_position > 6 (not a top-order batter) and

@@ -76,6 +76,19 @@ instructions:
     order.
 
 
+    Batting position is where a batter was listed on the scorecard for that
+    innings, 1 to 11. Openers are 1 and 2; batting_order_role groups the
+    rest as top order (3), middle order (4 to 6) and lower order (7 to 11).
+    A player who didn't bat still has a listed position, so leave
+    did-not-bat rows out when counting innings or runs at a position. When
+    a player has batted in more than one position, split their figures by
+    position or role with the innings behind each, rather than giving one
+    figure as if they always bat in the same place. Two players in the same
+    side can share a scorecard name (Sri Lanka's K Mendis, Bangladesh's S
+    Islam), and the data treats them as one player; if one comes up, say
+    so rather than reporting them batting in two positions at once.
+
+
     Players can appear for more than one team (a county and their country).
     Season totals, averages and rankings cover all of a player's teams
     unless the question names a team; give a split by team only as extra
@@ -113,6 +126,7 @@ instructions:
     - question: "Give me a player profile of J Porter."
     - question: "Write a match report for Hampshire v Glamorgan on 1 May 2026."
     - question: "Who should open the batting for Hampshire in their next T20?"
+    - question: "How does N Gubbins score in each batting position?"
 
 tools:
   - tool_spec:
