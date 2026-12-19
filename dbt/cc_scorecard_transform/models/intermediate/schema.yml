@@ -99,12 +99,25 @@ models:
 
   - name: int_batting_rows
     description: >
-      One row per batting stint x team-innings x match (includes did-not-bat
-      rows). NOT strictly one row per (player, team-innings, match) — a
-      retired-hurt batter who returns is listed twice in the same innings,
-      confirmed in 1 of 173 real files (Sri Lanka's K Mendis, both innings,
-      "25 Jun 2026-WI v SL (1st TST).txt"). batting_position is the real
-      disambiguator.
+      One row per player x team-innings x match (includes did-not-bat
+      rows), with player_name resolved through seeds/player_name_overrides
+      so that two players sharing a printed name (Sri Lanka's two K Mendis)
+      are separate rows with separate names.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - source_file_name
+              - batting_team
+              - team_innings_number
+              - batting_position
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - source_file_name
+              - batting_team
+              - team_innings_number
+              - player_name
     columns:
       - name: source_file_name
         tests:
@@ -112,7 +125,16 @@ models:
       - name: batting_team
         tests:
           - not_null
+      - name: batting_position
+        description: Order in the scorecard listing, 1-11, starting at 1 for each innings.
+        tests:
+          - not_null
       - name: player_name
+        description: Resolved name — see seeds/player_name_overrides.
+        tests:
+          - not_null
+      - name: scorecard_name
+        description: The name as printed on the scorecard.
         tests:
           - not_null
       - name: dismissal_type
@@ -150,7 +172,17 @@ models:
                 where: "not did_not_bat"
 
   - name: int_bowling_rows
-    description: One row per bowler x team-innings x match.
+    description: >
+      One row per bowler x team-innings x match, with player_name resolved
+      through seeds/player_name_overrides.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - source_file_name
+              - bowling_team
+              - match_innings_sequence
+              - player_name
     columns:
       - name: source_file_name
         tests:

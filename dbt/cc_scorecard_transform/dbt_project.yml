@@ -23,6 +23,12 @@ clean-targets:         # directories to be removed by `dbt clean`
   - "dbt_packages"
 
 
+vars:
+  # Form Match Factor: a match counts half as much as one this many matches
+  # more recent in the same format (see fact_player_match_summary). Lower
+  # leans harder on recent matches; higher leans towards the season.
+  form_half_life_matches: 5
+
 # Configuring models
 # Full documentation: https://docs.getdbt.com/docs/configuring-models
 #

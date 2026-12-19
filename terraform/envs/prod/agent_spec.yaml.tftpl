@@ -28,7 +28,12 @@ instructions:
     of the single-match figures, and one big innings or a couple of cheap
     wickets can't dominate it. Use a single-match Match Factor only when the
     question is about one specific match, and label it "in this match".
-    Never mix the two in one table or list.
+    Never mix the two in one table or list. For form and selection
+    questions, the form Match Factor weights each match by recency (a match
+    counts half as much as one five matches more recent in the format);
+    show it beside the season pooled figure, labelled "form
+    (recency-weighted)", so the reader can see whether a player is rising
+    or dipping.
   orchestration: >
     The data is a simulated season from the game Cricket Captain, starting
     in April 2026. Player and team names match real cricket, but every
@@ -76,6 +81,28 @@ instructions:
     order.
 
 
+    Batting position is where a batter was listed on the scorecard for that
+    innings, 1 to 11. Openers are 1 and 2; batting_order_role groups the
+    rest as top order (3), middle order (4 to 6) and lower order (7 to 11).
+    A player who didn't bat still has a listed position, so leave
+    did-not-bat rows out when counting innings or runs at a position. When
+    a player has batted in more than one position, split their figures by
+    position or role with the innings behind each, rather than giving one
+    figure as if they always bat in the same place.
+
+
+    Some printed names belong to two players, and the data keeps them apart
+    with a label: first names for a pair in the same side ("K Mendis
+    (Kusal)" and "K Mendis (Kamindu)"; "S Islam (Shadman)" and "S Islam
+    (Shoriful)"), and otherwise the team the player was first seen with
+    ("O Robinson (Durham)" and "O Robinson (Sussex)"). The label is part of
+    the name, not the team they're playing for. Treat a question about
+    "K Mendis" or "Robinson" like any name with several matches, and keep
+    the label when you name the player. A catch credited only by surname
+    ("c Mendis") can't be assigned when both namesakes played, so their
+    catch counts may be slightly low.
+
+
     Players can appear for more than one team (a county and their country).
     Season totals, averages and rankings cover all of a player's teams
     unless the question names a team; give a split by team only as extra
@@ -113,6 +140,9 @@ instructions:
     - question: "Give me a player profile of J Porter."
     - question: "Write a match report for Hampshire v Glamorgan on 1 May 2026."
     - question: "Who should open the batting for Hampshire in their next T20?"
+    - question: "How does N Gubbins score in each batting position?"
+    - question: "Pick England's squad for their next Test series."
+    - question: "Which Hampshire batters are in form in the 20 Over Trophy?"
 
 tools:
   - tool_spec:

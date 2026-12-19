@@ -1,7 +1,10 @@
--- Natural key is player name alone — no better disambiguator exists given
--- initials-only names (e.g. "N Gubbins"). Known limitation: no guarantee
--- of uniqueness across teams/countries if two different real players ever
--- share an abbreviated name. See docs/dbt-modeling-plan.md Open Items.
+-- Natural key is the resolved player_name. Scorecards print only initial
+-- + surname, so a printed name can belong to two players (Sri Lanka's two
+-- K Mendis; O Robinson of Durham and of Sussex). int_batting_rows,
+-- int_bowling_rows and int_result resolve those through
+-- seeds/player_name_overrides before they reach here, giving each player
+-- a distinct name, e.g. "K Mendis (Kusal)", "O Robinson (Durham)".
+-- tests/assert_no_new_player_name_clashes.sql flags new collisions.
 
 with all_players as (
 
@@ -15,7 +18,15 @@ with all_players as (
 
 )
 
+-- bowling_type, bowling_arm, batting_hand and england_qualified are
+-- real-world facts from seeds/player_attributes, NULL where the seed has
+-- no row for the player yet.
 select
-    {{ dbt_utils.generate_surrogate_key(['player_name']) }} as player_id,
-    player_name
-from all_players
+    {{ dbt_utils.generate_surrogate_key(['p.player_name']) }} as player_id,
+    p.player_name,
+    a.bowling_type,
+    a.bowling_arm,
+    a.batting_hand,
+    a.england_qualified
+from all_players p
+left join {{ ref('player_attributes') }} a on p.player_name = a.player_name

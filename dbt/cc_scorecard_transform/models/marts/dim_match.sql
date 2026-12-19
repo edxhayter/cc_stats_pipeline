@@ -120,6 +120,9 @@ select
     m.match_id,
     m.source_file_name,
     m.match_date,
+    -- Season runs April to March, as in the game: a Test in January 2027
+    -- belongs to the 2026 season.
+    year(dateadd(month, -3, m.match_date)) as season,
     m.home_team_id,
     m.away_team_id,
     m.competition_name,

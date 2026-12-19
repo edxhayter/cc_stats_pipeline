@@ -78,17 +78,13 @@ changes from "one row per line" to a structured row per entity.**
 - `int_partnerships` — one row per wicket stand × team-innings × match:
   the runs added for each wicket, from consecutive fall-of-wickets deltas.
   **No batter names** — see `fact_partnership` below for why.
-  **Confirmed risk, not just hypothetical:** `int_batting_rows` found
-  retired-hurt genuinely occurs — Sri Lanka's K Mendis is listed twice in
-  the same innings (both innings, in fact) in
-  "25 Jun 2026-WI v SL (1st TST).txt" (6 of 5544 batting rows have
-  `dismissal_type = RETIRED_HURT` overall). The strict batting-position
-  simulation described above will need explicit handling for this exact
-  case when `int_partnerships` is built — a retired batter returning
-  breaks the "next batter in order" assumption. This also means
-  `fact_batting`'s grain (see Marts section) isn't strictly one row per
-  player per team-innings — `batting_position` disambiguates the two
-  stints.
+  Retired-hurt does occur (`dismissal_type = RETIRED_HURT`), and a
+  retired batter returning would break any "next batter in order"
+  simulation. In the data so far, each retired-hurt batter is listed once
+  with "rtrd ht" as their final status, so none returned. (Sri Lanka's
+  K Mendis appearing twice in one innings was first put down to a
+  retired-hurt return; it is two players with the same printed name — see
+  "Player identity" below.)
 - `int_fielding_dismissals` — one row per catch/stumping event, parsed out
   of `dismissal_detail` (`"c Ingram b Kellaway"` → fielder `Ingram`;
   `"st Rizwan b Khan"` → keeper `Rizwan`). Run-outs in this source format
@@ -121,7 +117,8 @@ summed across rows.
 | Column | Type | Notes |
 |---|---|---|
 | `player_id` | surrogate key | |
-| `player_name` | string | natural key — open limitation, see below |
+| `player_name` | string | natural key: the resolved name (see "Player identity") |
+| `bowling_type`, `bowling_arm`, `batting_hand`, `england_qualified` | string / boolean, nullable | real-world facts from `seeds/player_attributes`; NULL until recorded |
 
 ### `dim_match`
 
@@ -141,7 +138,7 @@ reuse benefit to normalizing it out, only an extra join for every query.
 | `match_format` | string enum | `TEST` / `ODI` / `T20` / `T20I` / `FC_LEAGUE` / `LIST_A` / `HUNDRED` — extracted directly from the competition line, not just derived from innings-block count. `T20I` is a real discovery (see Source section), not part of the original 4-value design |
 | `innings_per_team` | int | `1` (limited overs) or `2` (Test/FC) — kept as a simple derived flag alongside `match_format` for downstream logic that just needs the count. Note an innings-victory FC match still has `innings_per_team = 2` here (that's the format's normal rule) even though one team's actual innings count for that specific match was only 1 — this column describes the format, not the realized per-match count |
 | `winning_team_id` | FK → `dim_team`, nullable | null if drawn/no result |
-| `result_type` | string enum | `WIN` / `DRAW` / `TIE` / `NO_RESULT` — `DRAW` confirmed present in real data (9 of 173 files); `TIE`/`NO_RESULT` remain unconfirmed |
+| `result_type` | string enum | `WIN` / `DRAW` / `TIE` / `NO_RESULT` — `DRAW` confirmed present in real data (9 of 173 files); `NO_RESULT` covers "Match abandoned" (4 files by Dec 2026) |
 | `result_margin_type` | string enum, nullable | `RUNS` / `WICKETS` / `INNINGS` — `INNINGS` is a real discovery ("won by an innings and N runs", see Source section), not part of the original design |
 | `result_margin_value` | number, nullable | |
 | `man_of_the_match_id` | FK → `dim_player`, nullable | |
@@ -153,11 +150,48 @@ reuse benefit to normalizing it out, only an extra join for every query.
 
 ### `fact_batting`
 
-Grain: batting stint × team-innings × match — **not strictly player ×
-team-innings × match**. A retired-hurt batter who returns is listed twice
-in the same innings (confirmed in real data, see `int_batting_rows`
-above); `batting_position` is the true disambiguator, not `player_id`
-alone.
+Grain: batter × team-innings × match. Players who share a printed name are
+separate `player_id`s (see "Player identity" below).
+
+#### Player identity
+
+Scorecards print only initial + surname, and `dim_player` keys on name, so
+two real players with the same printed name would merge. The 2026 data has
+eleven such names: two in the same side (Sri Lanka's K Mendis, Bangladesh's
+S Islam, listed twice in one innings) and nine across teams, found because
+the name played for two teams on the same date or for two countries (O
+Robinson of Durham and of Sussex, C Green of Australia and of Lancashire,
+and others). `seeds/player_name_overrides.csv` maps (printed name, team,
+batting-position range, date range) to a distinct name, applied in
+`int_batting_rows`, `int_bowling_rows` and `int_result`:
+
+- Same-team pairs split by batting position (Kusal Mendis at 3, Kamindu at
+  4–5) and are labelled with first names. Bowling figures go to the pair's
+  `bowler` row and stumpings to its `keeper` row, since neither has a
+  batting position.
+- Cross-team pairs are labelled with the team they were first seen with,
+  e.g. `O Robinson (Durham)`, and keep that label if they move. A player
+  can map from several teams (`O Robinson (Sussex)` also plays for
+  England).
+- Rows cover one season (`valid_from` / `valid_to`, April to March).
+  Players change teams between seasons and nobody tracks every move, so
+  rather than carrying last season's mapping forward (and silently
+  crediting a player who moved to the wrong namesake), every shared name
+  goes unresolved when a new season starts until rows are added from that
+  season's evidence. Use the same label when it's clearly the same player,
+  so their record continues; uniquely named players keep one record across
+  seasons regardless.
+- What can't be resolved stays NULL rather than guessed: a catch credited
+  by surname when both namesakes played, and a man-of-the-match award
+  when both played in the same match.
+
+`models/maintenance/player_name_clashes_todo` lists what needs a seed row:
+`NEW_CLASH` (a name for two teams on one date, or for two countries) and
+`UNRESOLVED` (a seeded name on a team or date no row covers). Two
+warn-level tests, `assert_no_new_player_name_clashes` and
+`assert_player_name_clashes_resolved`, read it, so every build reports the
+backlog. The procedure is in the README ("Keeping reference data up to
+date").
 
 | Column | Type | Role | Notes |
 |---|---|---|---|
@@ -167,7 +201,8 @@ alone.
 | `opposition_team_id` | FK → `dim_team` | dimension | denormalized convenience |
 | `team_innings_number` | int (1 or 2) | dimension | which innings **for that team** |
 | `match_innings_sequence` | int (1–4) | dimension | overall chronological order of the innings **within the match** — team A's 1st = 1, team B's 1st = 2, team A's 2nd = 3, team B's 2nd = 4. Distinct from `team_innings_number`; useful for follow-on/declaration-order analysis that per-team numbering alone can't answer |
-| `batting_position` | int | dimension | order in the lineup |
+| `batting_position` | int (1–11) | dimension | order in the scorecard listing for that innings; did-not-bat rows keep their listed position |
+| `batting_order_role` | string enum | dimension | `OPENER` (1–2) / `TOP_ORDER` (3) / `MIDDLE_ORDER` (4–6) / `LOWER_ORDER` (7–11). Middle order stops at 6 to match the batting Match Factor's top-six peer group |
 | `dismissal_type` | string enum | dimension | `CAUGHT` / `BOWLED` / `LBW` / `RUN_OUT` / `STUMPED` / `NOT_OUT` / `DID_NOT_BAT` / `RETIRED_HURT` — same vocabulary as `fact_fielding.dismissal_type` for the overlapping values, since a caught dismissal is the same event in both places. `RETIRED_HURT` is a real discovery (see Source section) |
 | `dismissal_detail` | string, nullable | dimension | raw dismissal text (bowler/fielder) |
 | `did_not_bat` | boolean | dimension | |
@@ -323,6 +358,26 @@ hit the threshold. Raw sums (`total_wickets`, `total_runs_conceded`) stay
 `LEFT JOIN` miss) — "never bowled" stays distinguishable from "bowled and
 took nothing".
 
+Selection columns: `batting_position` / `batting_order_role` (first-innings
+slot), `total_balls_bowled`, `team_match_recency_rank` (1 = the team's
+latest match in the format, so rank 1 is its last XI),
+`player_match_recency_rank`, and `is_likely_keeper` (the player in the XI
+with the most stumpings that season — the scorecards don't mark the
+keeper). `form_weight` and the `mf_*_w` columns feed the form Match Factor
+(see "Advanced metrics: Match Factor").
+
+### `fact_player_format_profile` — implemented
+
+Grain: player × season × match format. Usual batting position and role,
+how often and how much they bowl (`pct_of_team_balls_when_bowled`), matches
+as likely keeper, and a derived `primary_role`: WICKETKEEPER (likely keeper
+in half their matches), ALL_ROUNDER (regular bowler batting in the top
+seven), BOWLER (regular bowler batting 8–11, or anyone usually at 9–11),
+BATTER. A regular bowler bowled in half their matches and took at least 8%
+of the side's balls when they did; checked against England's Test side and
+Hampshire's T20 side (Patterson-White, a fifth Test bowler, sits near 10%;
+part-timers around 5–6%).
+
 ### `fact_team_match_summary` — implemented
 
 Grain: one row per team per match (346 rows = 173 × 2, confirmed exactly).
@@ -438,6 +493,20 @@ The per-match batting factor still uses the original stand-in for
 never-dismissed players; whether to move it onto the same blend is open
 (see Open items).
 
+### Form Match Factor
+
+The season figure can hide a player who has fallen away or come on
+strongly, and the last five innings are too few to pick on. The form
+Match Factor sits between them: the same pooled formula and +1 blend as
+the season figure, over ingredients weighted by recency —
+`form_weight = 0.5 ^ ((player_match_recency_rank - 1) / form_half_life_matches)`,
+so with the default half-life of 5 matches the latest match counts 1, five
+back 0.5 and ten back 0.25. It counts back within one format and carries
+across seasons, so it isn't reset each April. `form_half_life_matches` is a
+dbt var: lower leans on recent matches, higher towards the long run. The
+selector skill shows form beside the season figure and reads the gap
+between them (rising, dipping) rather than either alone.
+
 ## Conventions
 
 - **Materialization:** staging and intermediate models as `view`s (cheap,
@@ -472,9 +541,13 @@ approach trustworthy rather than "looks right on three sample files":
 
 ## Open items / known limitations
 
-- `dim_player` natural key is player name alone (e.g. "N Gubbins") — no
-  guarantee of uniqueness across teams/countries if two different real
-  players ever share an abbreviated name. Flagged, not yet solved.
+- `dim_player` natural key is the resolved player name. Known shared names
+  are split by `seeds/player_name_overrides.csv` (see "Player identity"),
+  one season at a time; new ones are flagged by tests but need a seed row
+  added by hand.
+- `seeds/player_attributes.csv` (bowling type, batting hand, England
+  qualification) starts empty and is filled by hand; game-generated youth
+  players can only be filled from the game itself.
 - Bowling Match Factor's pace/spin discipline split is deferred (see above).
 - Season/competition rollup grain for Match Factor (and other rolling
   aggregates) is intentionally left to the semantic layer, not fixed here.

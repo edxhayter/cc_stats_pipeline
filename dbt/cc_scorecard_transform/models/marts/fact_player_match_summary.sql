@@ -24,6 +24,24 @@
 -- pools them into a Match Factor over any period; averaging the per-match
 -- factors instead would let one-over cameos dominate. Batting ingredients
 -- cover top-6 batters only, matching the factor's peer group.
+--
+-- Selection columns. The roster is the full XI (fact_batting lists
+-- did-not-bat players too), so team_match_recency_rank = 1 for a team and
+-- format is that side's last XI, with batting_position, balls bowled and
+-- is_likely_keeper giving its shape. player_match_recency_rank gives a
+-- player's last N matches in a format. is_likely_keeper: the scorecards
+-- don't mark the keeper, so it is the player in the XI with the most
+-- stumpings that season (catches break ties), and false for everyone in
+-- an XI where nobody has a stumping. It reads stumpings as evidence, not
+-- a record of who kept.
+--
+-- Form. form_weight halves every form_half_life_matches matches back in
+-- the format (var, default 5): the latest match counts 1, five matches
+-- earlier 0.5, ten earlier 0.25. The mf_*_w columns are the Match Factor
+-- ingredients times that weight, which the semantic view pools exactly
+-- like the season figure (same +1 blend), so form is a recency-weighted
+-- Match Factor that balances recent matches against the longer run
+-- instead of judging on the last few alone. It carries across seasons.
 
 with roster as (
 
@@ -45,7 +63,13 @@ batting_agg as (
         sum(case when dismissal_type not in ('NOT_OUT', 'DID_NOT_BAT', 'RETIRED_HURT') then 1 else 0 end) as dismissals,
         sum(case when runs >= 100 then 1 else 0 end) as centuries,
         sum(case when runs >= 50 and runs < 100 then 1 else 0 end) as half_centuries,
-        max(batting_match_factor) as batting_match_factor
+        max(batting_match_factor) as batting_match_factor,
+        -- first-innings slot: a nightwatchman or reshuffle in the second
+        -- innings doesn't change where the player was picked to bat. NULL
+        -- (via the left join) when the side never batted, e.g. an
+        -- abandoned match where only the opposition got an innings.
+        min_by(batting_position, team_innings_number) as batting_position,
+        min_by(batting_order_role, team_innings_number) as batting_order_role
     from {{ ref('fact_batting') }}
     group by 1, 2
 
@@ -57,6 +81,7 @@ bowling_agg as (
         match_id,
         player_id,
         sum(overs) as total_overs_naive,
+        sum(balls_bowled) as total_balls_bowled,
         sum(runs_conceded) as total_runs_conceded,
         sum(wickets) as total_wickets,
         sum(case when wickets >= 5 then 1 else 0 end) as five_wicket_hauls,
@@ -107,44 +132,93 @@ fielding_agg as (
     where fielder_id is not null
     group by 1, 2
 
+),
+
+season_keeping as (
+
+    select
+        fi.player_id,
+        m.season,
+        sum(fi.stumpings) as season_stumpings,
+        sum(fi.catches) as season_catches
+    from fielding_agg fi
+    join {{ ref('dim_match') }} m on fi.match_id = m.match_id
+    group by 1, 2
+
+),
+
+summary as (
+
+    select
+        r.match_id,
+        r.player_id,
+        r.team_id,
+        case
+            when r.team_id = m.home_team_id then m.away_team_id
+            else m.home_team_id
+        end as opposition_team_id,
+        ba.total_runs,
+        ba.total_balls_faced,
+        ba.total_fours,
+        ba.total_sixes,
+        coalesce(ba.dismissals, 0) as dismissals,
+        coalesce(ba.centuries, 0) as centuries,
+        coalesce(ba.half_centuries, 0) as half_centuries,
+        ba.batting_match_factor,
+        bw.total_overs_naive,
+        bw.total_runs_conceded,
+        bw.total_wickets,
+        coalesce(bw.five_wicket_hauls, 0) as five_wicket_hauls,
+        bw.bowling_match_factor,
+        mb.own_runs as mf_bat_own_runs,
+        mb.own_dismissals as mf_bat_own_dismissals,
+        mb.peer_runs as mf_bat_peer_runs,
+        mb.peer_dismissals as mf_bat_peer_dismissals,
+        mw.own_runs_conceded as mf_bowl_own_runs_conceded,
+        mw.own_wickets as mf_bowl_own_wickets,
+        mw.peer_runs_conceded as mf_bowl_peer_runs_conceded,
+        mw.peer_wickets as mf_bowl_peer_wickets,
+        coalesce(fi.catches, 0) as catches,
+        coalesce(fi.stumpings, 0) as stumpings,
+        (r.player_id = m.man_of_the_match_id) as is_man_of_the_match,
+        ba.batting_position,
+        ba.batting_order_role,
+        bw.total_balls_bowled,
+        dense_rank() over (
+            partition by r.team_id, m.match_format
+            order by m.match_date desc, m.match_id desc
+        ) as team_match_recency_rank,
+        row_number() over (
+            partition by r.player_id, m.match_format
+            order by m.match_date desc, m.match_id desc
+        ) as player_match_recency_rank,
+        coalesce(sk.season_stumpings, 0) as season_stumpings,
+        coalesce(sk.season_catches, 0) as season_catches
+    from roster r
+    join {{ ref('dim_match') }} m on r.match_id = m.match_id
+    left join season_keeping sk on r.player_id = sk.player_id and m.season = sk.season
+    left join batting_agg ba on r.match_id = ba.match_id and r.player_id = ba.player_id
+    left join bowling_agg bw on r.match_id = bw.match_id and r.player_id = bw.player_id
+    left join mf_batting mb on r.match_id = mb.match_id and r.player_id = mb.player_id
+    left join mf_bowling mw on r.match_id = mw.match_id and r.player_id = mw.player_id
+    left join fielding_agg fi on r.match_id = fi.match_id and r.player_id = fi.player_id
+
 )
 
 select
-    r.match_id,
-    r.player_id,
-    r.team_id,
-    case
-        when r.team_id = m.home_team_id then m.away_team_id
-        else m.home_team_id
-    end as opposition_team_id,
-    ba.total_runs,
-    ba.total_balls_faced,
-    ba.total_fours,
-    ba.total_sixes,
-    coalesce(ba.dismissals, 0) as dismissals,
-    coalesce(ba.centuries, 0) as centuries,
-    coalesce(ba.half_centuries, 0) as half_centuries,
-    ba.batting_match_factor,
-    bw.total_overs_naive,
-    bw.total_runs_conceded,
-    bw.total_wickets,
-    coalesce(bw.five_wicket_hauls, 0) as five_wicket_hauls,
-    bw.bowling_match_factor,
-    mb.own_runs as mf_bat_own_runs,
-    mb.own_dismissals as mf_bat_own_dismissals,
-    mb.peer_runs as mf_bat_peer_runs,
-    mb.peer_dismissals as mf_bat_peer_dismissals,
-    mw.own_runs_conceded as mf_bowl_own_runs_conceded,
-    mw.own_wickets as mf_bowl_own_wickets,
-    mw.peer_runs_conceded as mf_bowl_peer_runs_conceded,
-    mw.peer_wickets as mf_bowl_peer_wickets,
-    coalesce(fi.catches, 0) as catches,
-    coalesce(fi.stumpings, 0) as stumpings,
-    (r.player_id = m.man_of_the_match_id) as is_man_of_the_match
-from roster r
-join {{ ref('dim_match') }} m on r.match_id = m.match_id
-left join batting_agg ba on r.match_id = ba.match_id and r.player_id = ba.player_id
-left join bowling_agg bw on r.match_id = bw.match_id and r.player_id = bw.player_id
-left join mf_batting mb on r.match_id = mb.match_id and r.player_id = mb.player_id
-left join mf_bowling mw on r.match_id = mw.match_id and r.player_id = mw.player_id
-left join fielding_agg fi on r.match_id = fi.match_id and r.player_id = fi.player_id
+    * exclude (season_stumpings, season_catches),
+    power(0.5, (player_match_recency_rank - 1) / {{ var('form_half_life_matches') }}) as form_weight,
+    mf_bat_own_runs * form_weight as mf_bat_own_runs_w,
+    mf_bat_own_dismissals * form_weight as mf_bat_own_dismissals_w,
+    mf_bat_peer_runs * form_weight as mf_bat_peer_runs_w,
+    mf_bat_peer_dismissals * form_weight as mf_bat_peer_dismissals_w,
+    mf_bowl_own_runs_conceded * form_weight as mf_bowl_own_runs_conceded_w,
+    mf_bowl_own_wickets * form_weight as mf_bowl_own_wickets_w,
+    mf_bowl_peer_runs_conceded * form_weight as mf_bowl_peer_runs_conceded_w,
+    mf_bowl_peer_wickets * form_weight as mf_bowl_peer_wickets_w,
+    season_stumpings > 0
+        and row_number() over (
+            partition by match_id, team_id
+            order by season_stumpings desc, season_catches desc, player_id
+        ) = 1 as is_likely_keeper
+from summary

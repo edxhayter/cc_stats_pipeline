@@ -1,10 +1,20 @@
--- Grain is really one row per batting STINT, not strictly one per batter
--- x team-innings x match — a retired-hurt batter who later returns is
--- listed twice in the same innings (confirmed in 1 of 173 real files:
--- Sri Lanka's K Mendis, both innings, "25 Jun 2026-WI v SL (1st TST).txt").
--- batting_position disambiguates the two rows; (player, team_innings,
--- match) alone is not a unique key. Marts layer needs to account for this
--- rather than assume batter uniqueness per innings.
+-- One row per player x team-innings x match (11 per innings, including
+-- did-not-bat rows), numbered in scorecard order by batting_position.
+--
+-- player_name is the RESOLVED name. Scorecards print only initial +
+-- surname, so some names belong to two players: Sri Lanka's two K Mendis
+-- bat in the same innings (at 3 and 4), and O Robinson plays for both
+-- Durham and Sussex on the same days. seeds/player_name_overrides maps
+-- (scorecard name, team, batting position) to a distinct player_name;
+-- Override rows cover one season (valid_from / valid_to) because players
+-- change teams between seasons: a new season's shared names stay
+-- unresolved, and are flagged by a test, until rows are added for it.
+-- Every other name passes through unchanged — identity is the name
+-- alone, so a uniquely named player keeps one record across teams and
+-- seasons. scorecard_name keeps the
+-- printed name, which fielding credits ("c Mendis") are matched against.
+-- (The duplicate K Mendis rows were once put down to a retired-hurt
+-- batter listed twice; retired-hurt batters appear once.)
 --
 -- Confirmed fixed-width format (checked LENGTH distribution across all
 -- 5544 real batting_data rows, only two values exist): name = columns
@@ -83,7 +93,8 @@ select
     i.team_innings_number,
     i.match_innings_sequence,
     p.batting_position,
-    p.player_name,
+    coalesce(o.player_name, p.player_name) as player_name,
+    p.player_name as scorecard_name,
     p.did_not_bat,
     p.dismissal_type,
     p.dismissal_detail,
@@ -96,3 +107,9 @@ select
 from parsed p
 join {{ ref('int_innings_totals') }} i
     on p.source_file_name = i.source_file_name and p.block_id = i.block_id
+join {{ ref('int_match_header') }} mh on p.source_file_name = mh.source_file_name
+left join {{ ref('player_name_overrides') }} o
+    on p.player_name = o.scorecard_name
+    and i.team = o.team
+    and p.batting_position between o.batting_position_min and o.batting_position_max
+    and mh.match_date between o.valid_from and o.valid_to

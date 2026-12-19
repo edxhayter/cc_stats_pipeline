@@ -22,7 +22,8 @@
 --                      without calling any tool
 --   semantics        — the right calculation: averages per dismissal,
 --                      economy per over, totals across a player's teams,
---                      pooled Match Factor, minimum samples
+--                      pooled Match Factor, minimum samples,
+--                      figures split by batting position
 --   name_resolution  — surname only, unique and ambiguous
 --   sim_vs_web       — simulated-season figures come from the data, never
 --                      the web; career questions default to the simulation
@@ -89,6 +90,11 @@ FROM VALUES
     ('all_rounders', 'semantics',
      $$Who are the top 10 all-rounders, combining batting and bowling Match Factor, among players who batted and bowled in at least 5 matches?$$,
      $${"ground_truth_output": "The response should rank players by the combined pooled batting and pooled bowling Match Factor for the 2026 simulated season, limited to players who batted and bowled in at least 5 matches, and explain the composite briefly (each factor is 1.0 at the match average). It must not average per-match factors, and a list led by players with one or two outstanding matches indicates that it did.",
+        "ground_truth_invocations": [{"tool_name": "cricket_scorecards_analyst"}]}$$),
+
+    ('batting_by_position', 'semantics',
+     $$How does N Gubbins score in each batting position this season?$$,
+     $${"ground_truth_output": "The response should split N Gubbins' 2026 simulated-season batting by position (or by opener / top order / middle order), giving the innings, runs and average (runs divided by dismissals) for each, so it's clear how many innings each figure rests on. N Gubbins has batted mainly as an opener, and also at No. 3. Did-not-bat appearances must not count as innings. It must not use web search or real-world figures.",
         "ground_truth_invocations": [{"tool_name": "cricket_scorecards_analyst"}]}$$),
 
     ('surname_unique', 'name_resolution',
@@ -199,6 +205,11 @@ FROM VALUES
     ('april_top_wicket_taker', 'fixed_fact',
      $$Who took the most wickets in April 2026?$$,
      $${"ground_truth_output": "L P'n-White took the most wickets in April 2026, 23. J Porter was second with 22, and C Woakes third with 21. Totals cover April 2026 only.",
+        "ground_truth_invocations": [{"tool_name": "cricket_scorecards_analyst"}]}$$),
+
+    ('match_batting_order', 'fixed_fact',
+     $$Who opened the batting for Hampshire against Glamorgan on 1 May 2026, and where did F Middleton bat?$$,
+     $${"ground_truth_output": "N Gubbins and A Orr opened for Hampshire in both innings. F Middleton batted at No. 5 in both innings. Opening scores, if given, must match the right innings: Gubbins 73 and Orr 38 in the first innings, Gubbins 76 and Orr 71 in the second.",
         "ground_truth_invocations": [{"tool_name": "cricket_scorecards_analyst"}]}$$);
 
 DROP DATASET IF EXISTS CRICKET_AGENT_EVALSET;

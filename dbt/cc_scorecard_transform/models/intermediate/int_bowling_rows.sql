@@ -1,5 +1,11 @@
 -- One row per bowler x team-innings x match.
 --
+-- player_name is resolved through seeds/player_name_overrides, as in
+-- int_batting_rows. Bowling rows have no batting position, so a same-team
+-- pair (Sri Lanka's two K Mendis) resolves to the override row marked
+-- 'bowler'; a name split by team resolves by bowling_team alone. Same
+-- valid_from / valid_to bounds as int_batting_rows.
+--
 -- Confirmed fixed-width name column (16 chars, same as batting); the
 -- numeric tail (O, M/D, R, W, Econ) parses cleanly for all 2570 real
 -- bowling_data rows via whitespace-collapse + split, no dismissal-text
@@ -56,7 +62,8 @@ innings_context as (
             when i.team = mh.home_team then mh.away_team
             else mh.home_team
         end as bowling_team,
-        mh.match_format
+        mh.match_format,
+        mh.match_date
     from {{ ref('int_innings_totals') }} i
     join {{ ref('int_match_header') }} mh on i.source_file_name = mh.source_file_name
 
@@ -68,7 +75,8 @@ select
     ic.team_innings_number,
     ic.match_innings_sequence,
     p.bowling_position,
-    p.player_name,
+    coalesce(o.player_name, p.player_name) as player_name,
+    p.player_name as scorecard_name,
     case
         when ic.match_format = 'HUNDRED'
             then floor(try_to_number(p.overs_raw) / 6) + mod(try_to_number(p.overs_raw), 6) / 10
@@ -90,3 +98,11 @@ select
 from with_position p
 join innings_context ic
     on p.source_file_name = ic.source_file_name and p.block_id = ic.bowling_block_id
+left join (
+    select scorecard_name, team, valid_from, valid_to, player_name
+    from {{ ref('player_name_overrides') }}
+    qualify count(*) over (partition by scorecard_name, team, valid_from) = 1 or role = 'bowler'
+) o
+    on p.player_name = o.scorecard_name
+    and ic.bowling_team = o.team
+    and ic.match_date between o.valid_from and o.valid_to
