@@ -28,6 +28,13 @@
 -- like "T v' Gugten"), falling back to a normal space-anchored suffix
 -- match otherwise.
 --
+-- Real discovery #4: a printed name can belong to two players in the same
+-- side (Sri Lanka's two K Mendis — see seeds/player_name_overrides). The
+-- surname is matched against the printed scorecard_name, and the count is
+-- of distinct resolved players, so "c Mendis" with both playing stays
+-- NULL. A stumping goes to the pair's keeper, the one player of the two
+-- who can make one.
+--
 -- match_innings_sequence (not team_innings_number) is used as part of the
 -- row-identity key here since it's globally unique per file —
 -- team_innings_number repeats between the two teams (both have a "1st
@@ -87,11 +94,19 @@ with_fielding_team as (
 
 roster as (
 
-    select distinct source_file_name, batting_team as team, player_name
-    from {{ ref('int_batting_rows') }}
-    union
-    select distinct source_file_name, bowling_team as team, player_name
-    from {{ ref('int_bowling_rows') }}
+    select r.*, k.player_name is not null as is_keeper
+    from (
+        select distinct source_file_name, batting_team as team, player_name, scorecard_name
+        from {{ ref('int_batting_rows') }}
+        union
+        select distinct source_file_name, bowling_team as team, player_name, scorecard_name
+        from {{ ref('int_bowling_rows') }}
+    ) r
+    left join (
+        select distinct player_name
+        from {{ ref('player_name_overrides') }}
+        where role = 'keeper'
+    ) k on r.player_name = k.player_name
 
 ),
 
@@ -102,12 +117,14 @@ fielder_matches as (
         w.match_innings_sequence,
         w.batting_position,
         max(r.player_name) as fielder_candidate,
-        count(distinct r.player_name) as fielder_match_count
+        count(distinct r.player_name) as fielder_match_count,
+        max(case when r.is_keeper then r.player_name end) as keeper_candidate,
+        count(distinct case when r.is_keeper then r.player_name end) as keeper_match_count
     from with_fielding_team w
     left join roster r
         on w.source_file_name = r.source_file_name
         and w.fielding_team = r.team
-        and r.player_name ilike '%' || w.fielder_match_fragment
+        and r.scorecard_name ilike '%' || w.fielder_match_fragment
         and not w.caught_and_bowled
     group by 1, 2, 3
 
@@ -125,7 +142,7 @@ bowler_matches as (
     left join roster r
         on w.source_file_name = r.source_file_name
         and w.fielding_team = r.team
-        and r.player_name ilike '%' || w.bowler_match_fragment
+        and r.scorecard_name ilike '%' || w.bowler_match_fragment
     group by 1, 2, 3
 
 ),
@@ -153,6 +170,7 @@ select
         when w.caught_and_bowled then
             case when bm.bowler_match_count = 1 then bm.bowler_candidate end
         when fm.fielder_match_count = 1 then fm.fielder_candidate
+        when w.dismissal_type = 'STUMPED' and fm.keeper_match_count = 1 then fm.keeper_candidate
     end as fielder_name,
     case when w.caught_and_bowled then null else fm.fielder_match_count end as fielder_match_count,
     case when bm.bowler_match_count = 1 then bm.bowler_candidate end as bowler_name,

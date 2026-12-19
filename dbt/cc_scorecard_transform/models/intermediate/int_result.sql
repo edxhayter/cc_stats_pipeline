@@ -4,6 +4,13 @@
 -- DRAW/TIE/NO_RESULT patterns are defensive, not confirmed against a real
 -- sample — none of the files checked so far show anything but a WIN. Flag
 -- as UNKNOWN rather than guess if the real phrasing differs.
+--
+-- man_of_the_match is resolved to the same player_name int_batting_rows
+-- uses (see seeds/player_name_overrides): the printed name is matched to
+-- the players of that name in the match. When two players of that name
+-- played (Sri Lanka's two K Mendis, or both R Patels in Surrey v
+-- Leicestershire), the line can't say which won it, so man_of_the_match
+-- is NULL; man_of_the_match_scorecard_name keeps the printed name.
 
 with result_lines as (
 
@@ -27,39 +34,67 @@ pivoted as (
     from result_lines
     group by source_file_name
 
+),
+
+parsed as (
+
+    select
+        source_file_name,
+        case
+            when result_line ilike '%won by%' then 'WIN'
+            when result_line ilike '%draw%' then 'DRAW'
+            when result_line ilike '%tied%' then 'TIE'
+            when result_line ilike '%no result%' then 'NO_RESULT'
+            else 'UNKNOWN'
+        end as result_type,
+        case
+            when result_line ilike '%won by%'
+                then trim(regexp_substr(result_line, '^(.*) won by', 1, 1, 'e', 1))
+            else null
+        end as winning_team,
+        case
+            -- Innings victory: "won by an innings and 83 runs" — the margin
+            -- that matters is the runs after "and", not "an" (which the plain
+            -- 'won by ([0-9]+)' pattern would otherwise fail to match, or a
+            -- naive check could misread as RUNS with no value). Confirmed
+            -- against a real file (Sussex won by an innings and 83 runs).
+            when result_line ilike '%won by an innings%'
+                then try_to_number(regexp_substr(result_line, 'and ([0-9]+) run', 1, 1, 'e', 1))
+            when result_line ilike '%won by%'
+                then try_to_number(regexp_substr(result_line, 'won by ([0-9]+)', 1, 1, 'e', 1))
+            else null
+        end as result_margin_value,
+        case
+            when result_line ilike '%won by an innings%' then 'INNINGS'
+            when result_line ilike '%won by%' and result_line ilike '%run%' then 'RUNS'
+            when result_line ilike '%won by%' and result_line ilike '%wicket%' then 'WICKETS'
+            else null
+        end as result_margin_type,
+        trim(regexp_replace(motm_line, '^Man of the match:\\s*', '')) as man_of_the_match
+    from pivoted
+
+),
+
+motm_candidates as (
+
+    select
+        source_file_name,
+        scorecard_name,
+        count(distinct player_name) as candidate_count,
+        max(player_name) as player_name
+    from {{ ref('int_batting_rows') }}
+    group by source_file_name, scorecard_name
+
 )
 
 select
-    source_file_name,
+    p.* exclude (man_of_the_match),
     case
-        when result_line ilike '%won by%' then 'WIN'
-        when result_line ilike '%draw%' then 'DRAW'
-        when result_line ilike '%tied%' then 'TIE'
-        when result_line ilike '%no result%' then 'NO_RESULT'
-        else 'UNKNOWN'
-    end as result_type,
-    case
-        when result_line ilike '%won by%'
-            then trim(regexp_substr(result_line, '^(.*) won by', 1, 1, 'e', 1))
-        else null
-    end as winning_team,
-    case
-        -- Innings victory: "won by an innings and 83 runs" — the margin
-        -- that matters is the runs after "and", not "an" (which the plain
-        -- 'won by ([0-9]+)' pattern would otherwise fail to match, or a
-        -- naive check could misread as RUNS with no value). Confirmed
-        -- against a real file (Sussex won by an innings and 83 runs).
-        when result_line ilike '%won by an innings%'
-            then try_to_number(regexp_substr(result_line, 'and ([0-9]+) run', 1, 1, 'e', 1))
-        when result_line ilike '%won by%'
-            then try_to_number(regexp_substr(result_line, 'won by ([0-9]+)', 1, 1, 'e', 1))
-        else null
-    end as result_margin_value,
-    case
-        when result_line ilike '%won by an innings%' then 'INNINGS'
-        when result_line ilike '%won by%' and result_line ilike '%run%' then 'RUNS'
-        when result_line ilike '%won by%' and result_line ilike '%wicket%' then 'WICKETS'
-        else null
-    end as result_margin_type,
-    trim(regexp_replace(motm_line, '^Man of the match:\\s*', '')) as man_of_the_match
-from pivoted
+        when c.candidate_count > 1 then null
+        else coalesce(c.player_name, p.man_of_the_match)
+    end as man_of_the_match,
+    p.man_of_the_match as man_of_the_match_scorecard_name
+from parsed p
+left join motm_candidates c
+    on p.source_file_name = c.source_file_name
+    and p.man_of_the_match = c.scorecard_name
