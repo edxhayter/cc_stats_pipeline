@@ -45,3 +45,7 @@ output "gha_terraform_apply_role_arn" {
 output "dbt_deps_external_access_integration" {
   value = snowflake_external_access_integration.dbt_deps.name
 }
+
+output "snowflake_dbt_task_name" {
+  value = snowflake_task.dbt_build.fully_qualified_name
+}

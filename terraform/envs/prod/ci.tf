@@ -161,7 +161,7 @@ resource "snowflake_grant_account_role" "github_actions" {
 
 # dbt Projects on Snowflake runs `dbt deps` at compile time, which needs
 # egress to dbt Hub (package index) and GitHub (package tarballs). Used by
-# the dbt deploy step and, later, the scheduled dbt task.
+# the dbt deploy step and the scheduled dbt task (dbt_task.tf).
 resource "snowflake_network_rule" "dbt_deps" {
   name       = "DBT_DEPS_EGRESS"
   database   = var.snowflake_database_name

@@ -34,8 +34,9 @@ env:
   SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
 
 jobs:
-  # Infra and dbt are independent failure domains and run in parallel; the
-  # evals need both (agent from Terraform, semantic view from dbt).
+  # dbt waits for infra: the project needs the external access integration
+  # and the dbt task from Terraform. The evals need both (agent from
+  # Terraform, semantic view from dbt).
   terraform-apply:
     name: Terraform apply
     runs-on: ubuntu-latest
@@ -58,6 +59,7 @@ jobs:
 
   dbt-deploy:
     name: dbt deploy + build
+    needs: [terraform-apply]
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -75,19 +77,12 @@ jobs:
 
       - uses: snowflakedb/snowflake-actions@v3
         with:
-          cli-version: "3.28"
+          cli-version: "3.32"
 
-      - name: Write dbt profiles
-        run: .github/scripts/write-dbt-profiles.sh
-
-      # The scheduled dbt task (once built) executes this same object.
+      # Same script as a manual deploy; the dbt task (dbt_task.tf) runs the
+      # deployed version after every load.
       - name: Deploy dbt project object
-        run: |
-          snow dbt deploy CC_SCORECARD_TRANSFORM -x \
-            --source dbt/cc_scorecard_transform \
-            --default-target prod \
-            --dbt-version 1.12.3 \
-            --external-access-integration CC_STATS_DBT_DEPS
+        run: scripts/dbt-deploy/deploy.sh -- -x
 
       # Build now rather than waiting for the next scheduled run, so the
       # evals below test the semantic view this merge produced.
@@ -117,7 +112,7 @@ jobs:
 
       - uses: snowflakedb/snowflake-actions@v3
         with:
-          cli-version: "3.28"
+          cli-version: "3.32"
 
       # Rebuilds the cases and dataset if eval_cases.sql changed, uploads the
       # config, starts the run and writes the job summary; doesn't wait.

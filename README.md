@@ -17,9 +17,9 @@ build` parses the raw text with SQL into staging, intermediate and mart
 models → the marts feed a Snowflake Semantic View → the semantic view is
 the Cortex Analyst tool of the `CRICKET_SCORECARDS_ANALYST` agent.
 
-`dbt build` is currently run by hand; a dbt task chained `AFTER` the load
-task is planned. No external orchestrator (Airflow, Step Functions) — see
-[Decisions](#decisions).
+`dbt build` runs on Snowflake as a `DBT PROJECT`, from a task chained
+`AFTER` the load task. No external orchestrator (Airflow, Step Functions) —
+see [Decisions](#decisions).
 
 ## Cortex Agent
 
@@ -74,15 +74,16 @@ next step.
 
 ![CI/CD flow](docs/diagrams/cicd-flow-aws.drawio.png)
 
-Planned, in draft (PR #4); deploys are manual until it lands. Two
-independent pipelines, both triggered on merge to `main`:
+In draft (PR #4); deploys are manual until it lands. One workflow on merge
+to `main`, in three steps:
 
-1. **Infra pipeline** — `terraform apply` (S3 backend, native locking)
-   updates AWS + Snowflake objects, including the agent and its skills,
-   then starts an eval run against the updated agent.
-2. **dbt deploy pipeline** — Snowflake CLI pushes the dbt project into the
-   `DBT PROJECT` object; the next scheduled Task run picks up the new
-   version automatically.
+1. **Infra** — `terraform apply` (S3 backend, native locking) updates AWS +
+   Snowflake objects: the agent and its skills, the load and dbt tasks, and
+   the external access integration dbt needs.
+2. **dbt** — `scripts/dbt-deploy/deploy.sh` (Snowflake CLI) adds a new
+   version to the `DBT PROJECT` object and builds it; from then on the dbt
+   task builds that version after every load.
+3. **Evals** — an eval run starts against the updated agent.
 
 Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. After a deploy, the Cortex Agent evals (`evals/cortex_agent/`) are started in Snowflake against the deployed agent; scores are read in Snowsight — report-only. Setup, identities, and the full list of GitHub variables: [docs/cicd.md](docs/cicd.md).
 
@@ -107,7 +108,7 @@ Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. Afte
 | Agent skills | Defined in Terraform alongside the agent | They're part of the agent, so they deploy with it, not with the evals |
 | Agent evals | Behaviour-focused cases against live data, plus a small fixed-fact subset | No frozen data clone or twin agent to maintain; data correctness belongs to dbt tests |
 | Orchestration | None — Snowflake Task `AFTER` dependencies only | Two dependent steps in one system don't justify Airflow/Step Functions; MWAA runs ~24/7 regardless of load (~$358/mo base) |
-| CI/CD | Two independent pipelines (infra via Terraform, dbt via Snowflake CLI) | Different systems, different failure domains — shouldn't block each other |
+| CI/CD | One deploy workflow: Terraform for infra, then the Snowflake CLI for dbt code | dbt changes on most PRs and infra rarely; deploying dbt through Terraform would mean hand-rolled file uploads, state-lock churn and losing project history on replace. dbt waits for infra because the project depends on it |
 
 ## Terraform resources
 
@@ -126,6 +127,7 @@ Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. Afte
 - `snowflake_file_format` (`FIELD_DELIMITER = 'NONE'` — whole line as one column)
 - `snowflake_table` for `CRICKET_SCORECARDS_RAW.SCORECARD_LINES`
 - `snowflake_task` (load task — daily `COPY INTO`; `started` set by variable)
+- `snowflake_task` (dbt task — `EXECUTE DBT PROJECT ... ARGS = 'build'`, `AFTER` the load task)
 - `snowflake_cortex_agent` (`CRICKET_SCORECARDS_ANALYST`)
 - `snowflake_stage` + `snowflake_execute` for the agent's skills
 - `snowflake_stage` + `snowflake_file_format` for the eval config
@@ -133,7 +135,6 @@ Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. Afte
 - CI/CD identities (`ci.tf`): GitHub OIDC provider + plan/apply roles, Snowflake CI service user, external access integration for `dbt deps`
 
 **Snowflake — planned, not yet built**
-- `snowflake_task` (dbt task — `AFTER` the load task)
 - `snowflake_role` + grants (loader / dbt / agent users, separated)
 - Migrate deprecated `snowflake_file_format`, `snowflake_stage` and `snowflake_storage_integration` to their replacement resources
 
@@ -148,6 +149,29 @@ Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. Afte
 - **Semantic layer:** `sv_cricket_scorecards` — the full star schema, season and period metrics (including pooled Match Factor) and verified queries for the questions expected most
 
 Design and conventions: [docs/dbt-modeling-plan.md](docs/dbt-modeling-plan.md).
+
+### Deploying to Snowflake
+
+The project runs on Snowflake as the `CC_SCORECARD_TRANSFORM` `DBT PROJECT`.
+The dbt task (`terraform/envs/prod/dbt_task.tf`) runs `dbt build` against
+its latest version after every load. The deploy workflow adds a version on
+every merge; to deploy by hand:
+
+```sh
+SNOWFLAKE_DATABASE=<db> SNOWFLAKE_ROLE=<role> SNOWFLAKE_WAREHOUSE=<wh> \
+  scripts/dbt-deploy/deploy.sh -- -c <connection>
+```
+
+The script uploads a clean copy of the project with a generated,
+secret-free profile (your local `profiles.yml` stays local). `DRY_RUN=1`
+lists what would be uploaded.
+
+To load and build now rather than on schedule, execute the load task; the
+dbt task follows it:
+
+```sql
+EXECUTE TASK <db>.CRICKET_SCORECARDS_RAW.SCORECARD_LINES_LOAD_TASK;
+```
 
 ### Keeping reference data up to date
 
@@ -185,7 +209,6 @@ Then `dbt build` (seeds load as part of it) and the warnings clear.
 
 ## Open items
 
-- dbt task chained `AFTER` the load task, so new scorecards reach the marts without a manual build
 - CI/CD: the one-off bootstrap in [docs/cicd.md](docs/cicd.md) before the workflows can run
 - UAT environment for the agent, with evals gating promotion to prod
 - Visual requests: Sonnet sometimes answers with Cortex Analyst's built-in chart instead of the dashboard skill
@@ -199,7 +222,7 @@ Then `dbt build` (seeds load as part of it) and the warnings clear.
 3. ~~dbt staging and intermediate models~~ ✅
 4. ~~dbt marts~~ ✅
 5. ~~Semantic view + Cortex Agent, with evals~~ ✅
-6. dbt task, chained `AFTER` the load task
+6. ~~dbt task, chained `AFTER` the load task~~ ✅
 7. CI/CD pipelines (PR checks, infra apply, dbt deploy, agent evals) — built, see [docs/cicd.md](docs/cicd.md); needs the one-off bootstrap
 8. UAT environment for the agent
 9. BI tool connection

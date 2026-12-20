@@ -132,3 +132,24 @@ variable "snowflake_load_task_started" {
   type        = bool
   default     = false
 }
+
+variable "snowflake_dbt_project_name" {
+  description = <<-EOT
+    Name of the DBT PROJECT object the dbt task runs, in
+    snowflake_semantic_schema. Created and updated by
+    scripts/dbt-deploy/deploy.sh (the deploy workflow, or by hand), not by
+    Terraform, so a dbt change ships without touching infra.
+  EOT
+  type        = string
+  default     = "CC_SCORECARD_TRANSFORM"
+}
+
+variable "snowflake_dbt_task_started" {
+  description = <<-EOT
+    Resume the dbt task. It only runs after the load task finishes, so with
+    the load task suspended it runs whenever the load is triggered by hand
+    (EXECUTE TASK runs the whole graph). Set false to load without building.
+  EOT
+  type        = bool
+  default     = true
+}

@@ -5,15 +5,21 @@ GitHub Actions, two workflows:
 | Workflow | Trigger | Does |
 |---|---|---|
 | `pr-checks.yml` | PR to `main` | `terraform fmt/validate/plan` (plan in the job summary); `dbt parse` |
-| `deploy.yml` | push to `main`, manual | `terraform apply` and dbt deploy + build in parallel, then starts the agent evals in Snowflake |
+| `deploy.yml` | push to `main`, manual | `terraform apply`, then dbt deploy + build, then starts the agent evals in Snowflake |
 
 ```
 PR ──► terraform plan
    └─► dbt parse (no Snowflake connection)
 
-merge ──► terraform apply ───────────────┐
-      └─► dbt deploy ─► dbt build prod ──┴─► start agent evals (report-only)
+merge ──► terraform apply ─► dbt deploy ─► dbt build prod ─► start agent evals (report-only)
 ```
+
+dbt waits for the apply because the project needs what Terraform creates:
+the external access integration for `dbt deps` and the dbt task. The deploy
+step is `scripts/dbt-deploy/deploy.sh`, the same script used by hand; each
+deploy adds a version to the `CC_SCORECARD_TRANSFORM` `DBT PROJECT`, and the
+dbt task (`terraform/envs/prod/dbt_task.tf`) builds the latest version after
+every scorecard load.
 
 PRs only parse the dbt project; models and tests run for real on merge,
 so a model that fails at runtime fails the deploy (and skips the evals)
@@ -58,7 +64,10 @@ CI can't create the identities it runs as, so this happens locally once.
    lines). If this AWS account already has a GitHub OIDC provider, set
    `create_github_oidc_provider = false`.
 3. `terraform apply` locally. Creating the external access integration
-   needs a role with `CREATE INTEGRATION` on the account.
+   needs a role with `CREATE INTEGRATION` on the account. To have the dbt
+   task working before the first CI deploy, deploy dbt by hand too:
+   `SNOWFLAKE_DATABASE=<db> SNOWFLAKE_ROLE=<role> SNOWFLAKE_WAREHOUSE=<wh>
+   scripts/dbt-deploy/deploy.sh -- -c <connection>`.
 4. Create a `production` environment in the repo settings and add
    required reviewers — it's the gate on every apply.
 5. Add the variables and secrets below.

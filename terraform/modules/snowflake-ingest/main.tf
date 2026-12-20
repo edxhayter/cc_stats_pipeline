@@ -159,9 +159,8 @@ resource "snowflake_table" "scorecard_lines" {
 # --- Load task ---------------------------------------------------------------
 #
 # Scheduled COPY INTO on an existing warehouse — not Snowpipe, not an external
-# orchestrator, per CLAUDE.md. The dbt task is a separate snowflake_task,
-# chained with AFTER, added once the dbt project is deployed (build order
-# step 6) — out of scope for this module.
+# orchestrator, per CLAUDE.md. The dbt task runs AFTER it and is defined in
+# envs/prod/dbt_task.tf, outside this module.
 
 resource "snowflake_task" "load_scorecards" {
   name     = "${var.table_name}_LOAD_TASK"
