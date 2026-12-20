@@ -34,10 +34,10 @@ locals {
 data "aws_iam_policy_document" "gha_trust" {
   for_each = {
     # PR checks: any pull_request run in this repo.
-    plan = "repo:${var.github_repository}:pull_request"
+    plan = "${var.github_oidc_subject_prefix}:pull_request"
     # Apply and deploys: only jobs bound to the `prod` GitHub
     # environment, so its protection rules (required reviewers) gate them.
-    apply = "repo:${var.github_repository}:environment:prod"
+    apply = "${var.github_oidc_subject_prefix}:environment:prod"
   }
 
   statement {

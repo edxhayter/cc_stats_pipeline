@@ -93,10 +93,17 @@ variable "tags" {
 
 # --- CI/CD (see ci.tf) ----------------------------------------------------------
 
-variable "github_repository" {
-  description = "GitHub owner/repo the CI OIDC roles trust"
+variable "github_oidc_subject_prefix" {
+  description = <<-EOT
+    Start of the subject (sub) claim in this repository's GitHub OIDC
+    tokens. The repository uses GitHub's immutable subject format, which
+    includes the numeric owner and repository IDs, so a renamed or
+    recreated repository with the same name cannot use these roles. To
+    read the current value:
+      gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+  EOT
   type        = string
-  default     = "edxhayter/cc_stats_pipeline"
+  default     = "repo:edxhayter@141323501/cc_stats_pipeline@1339380058"
 }
 
 variable "create_github_oidc_provider" {

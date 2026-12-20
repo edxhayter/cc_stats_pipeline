@@ -281,6 +281,7 @@ gh secret set AWS_APPLY_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod 
 | `Input required and not supplied: aws-region` | The `AWS_REGION` variable is not set. Secrets and variables are on different tabs. | Set the variable on the **Variables** tab. |
 | The plan job cannot log in to AWS. | The local apply did not run, so the plan role does not exist. Or `AWS_PLAN_ROLE_ARN` is not set. | Do the local apply. Then set `AWS_PLAN_ROLE_ARN`. |
 | The apply job cannot log in to AWS. | The job is not in an environment with the name `prod`. | Make sure that the environment name is `prod`. |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | The OIDC subject from GitHub is different from the subject that the role trusts. This repository uses the immutable subject format, which includes the owner ID and the repository ID. | Read the subject prefix with `gh api repos/<owner>/<repo>/actions/oidc/customization/sub`. Set `github_oidc_subject_prefix` to it. Do a local apply. |
 | The dbt deployment fails with an error about the dbt version. | Snowflake does not support the version in `deploy.sh`. | Set `DBT_VERSION` to a supported version. Snowflake's documentation lists them. |
 
 ## Notes
