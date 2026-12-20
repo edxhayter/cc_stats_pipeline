@@ -2,16 +2,16 @@
 
 ## Overview
 
-This project uses four GitHub Actions workflows. Only the dbt deployment
-starts automatically. You start the Terraform apply and the agent
-evaluations manually.
+This project uses four GitHub Actions workflows. A merge to `main` starts
+the dbt deployment. You start the Terraform apply and the agent evaluations
+by hand.
 
 | Workflow | Starts | Does |
 |---|---|---|
-| `pr-checks.yml` | On each pull request (PR) to `main` | Runs `terraform fmt`, `validate` and `plan`. Shows the plan in the job summary. Runs `dbt parse`. |
-| `dbt-deploy.yml` | On merge to `main`, if the dbt project changed. Also manually. | Deploys a new version of the dbt project. Builds it. |
-| `terraform-apply.yml` | Manually only | Runs `terraform plan` and `terraform apply`. |
-| `agent-evals.yml` | Manually only. You give a label for the run. | Starts an agent evaluation run in Snowflake. |
+| `pr-checks.yml` | On each pull request (PR) to `main` | Runs `terraform fmt`, `validate` and `plan`. Shows the plan counts in the job summary and the full plan in the job log. Runs `dbt parse`. |
+| `dbt-deploy.yml` | On merge to `main`, if the dbt project changed. Also a manual start. | Deploys a new version of the dbt project. Builds it. |
+| `terraform-apply.yml` | Manual start only. The `prod` environment gates it. | Runs `terraform plan` and `terraform apply`. |
+| `agent-evals.yml` | Manual start only. You give a label for the run. | Starts an agent evaluation run in Snowflake. |
 
 ```
 PR ──────► terraform plan            (read the plan here)
@@ -28,8 +28,8 @@ select **Run workflow**.
 
 ## Why the apply and the evaluations are manual
 
-- **Terraform apply.** The infrastructure changes rarely. An apply must be
-  a deliberate action. Read the plan in the PR before you start the apply.
+- **Terraform apply.** The infrastructure does not change often. An apply
+  must be a deliberate action. Read the plan in the PR before you start the apply.
 - **Agent evaluations.** Each run uses Snowflake credits. Start a run only
   when a change to the agent or the semantic view needs a measurement.
 
@@ -42,8 +42,8 @@ select **Run workflow**.
 - The dbt task builds the latest version after each scorecard load. The
   task is in `terraform/envs/prod/dbt_task.tf`.
 - The PR checks only parse the dbt project. The models and tests run after
-  the merge. Thus, a model that fails at run time stops the deployment, not
-  the PR check.
+  the merge. Thus, a model that fails at run time stops the deployment. The
+  PR check does not find this failure.
 
 NOTE: The PR checks do not run the models. For a single maintainer, this is
 sufficient. If more people contribute, add a dbt build to the PR checks.
@@ -84,7 +84,7 @@ to Snowsight. Select **AI & ML**, then **Agents**, then
 |---|---|---|
 | AWS, PR plan | `gha-cc-stats-terraform-plan`. Read-only access and access to the state. | GitHub OIDC. Only `pull_request` runs in this repository. |
 | AWS, apply | `gha-cc-stats-terraform-apply`. Read-only access, access to the state, and write access to the project bucket, KMS and IAM principals. | GitHub OIDC. Only jobs in the `prod` environment. |
-| Snowflake, all jobs | The maintainer's own Snowflake user and role | Key pair |
+| Snowflake, all jobs that connect to Snowflake | The maintainer's own Snowflake user and role | Key pair |
 
 The AWS roles are in `terraform/envs/prod/ci.tf`. The apply role cannot
 change the `gha-*` roles. Thus, CI cannot increase its own access. To
@@ -113,7 +113,8 @@ If the privilege to create a service user becomes available, add a
 ## One-time setup
 
 CI cannot create the identities that it uses. Do these steps one time, on
-your computer.
+your computer. Use these steps again for a new environment or a new CI
+key.
 
 ### 1. Select the Snowflake key for CI
 
@@ -144,7 +145,7 @@ CAUTION: Do not add key files to the repository. Git ignores `*.p8` and
 3. If this AWS account already has a GitHub OIDC provider, set
    `create_github_oidc_provider = false`.
 
-### 3. Apply locally
+### 3. Do a local apply
 
 1. Log in to AWS:
    ```sh
@@ -165,7 +166,7 @@ CAUTION: Do not add key files to the repository. Git ignores `*.p8` and
 NOTE: The role must have the `CREATE INTEGRATION` privilege on the account.
 Terraform needs it to create the external access integration.
 
-### 4. Deploy dbt manually
+### 4. Do a manual dbt deployment
 
 Deploy dbt before the next scheduled load. If you do not, the dbt task has
 no project to run.
@@ -193,7 +194,7 @@ Do the steps in the next section.
 
 ## GitHub variables and secrets
 
-Set all variables and secrets at the repository level. Go to **Settings**,
+Set the variables and secrets at the repository level. Go to **Settings**,
 then **Secrets and variables**, then **Actions**.
 
 CAUTION: Do not set them on the `prod` environment. The PR plan job does not
@@ -203,7 +204,7 @@ runs.
 
 ### Why some values are secrets
 
-The repository is public. All persons can read the workflow logs. A
+The repository is public. Any person can read the workflow logs. A
 workflow log shows the values of variables, but GitHub masks secrets as
 `***`. Thus, a value that identifies the account or the maintainer must be
 a secret.
@@ -277,7 +278,7 @@ gh secret set AWS_APPLY_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod 
 
 | Symptom | Cause | Action |
 |---|---|---|
-| In the job log, all `TF_VAR_*` values are empty. | The variables and secrets are on the `prod` environment, or are not set. | Set them at the repository level. |
+| In the job log, the `TF_VAR_*` values are empty. | The variables and secrets are on the `prod` environment, or are not set. | Set them at the repository level. |
 | `Input required and not supplied: aws-region` | The `AWS_REGION` variable is not set. Secrets and variables are on different tabs. | Set the variable on the **Variables** tab. |
 | The plan job cannot log in to AWS. | The local apply did not run, so the plan role does not exist. Or `AWS_PLAN_ROLE_ARN` is not set. | Do the local apply. Then set `AWS_PLAN_ROLE_ARN`. |
 | The apply job cannot log in to AWS. | The job is not in an environment with the name `prod`. | Make sure that the environment name is `prod`. |
@@ -303,5 +304,6 @@ gh secret set AWS_APPLY_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod 
   - the stage, the file format, the table and the storage integration
   - the Cortex Agent
   - the external access integration
+  - the parameters data source (for the web search check)
 
   The network rule is stable in provider 2.20. Thus, it is not in the list.
