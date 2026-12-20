@@ -4,8 +4,8 @@
 # authenticates as.
 #
 # Changes to the CI roles themselves also need a local apply: the apply
-# role deliberately has no IAM rights over the gha-* roles, so a merged PR
-# can't widen CI's own permissions.
+# role deliberately has no IAM rights over the gha-* roles, so CI can't
+# widen its own permissions.
 
 data "aws_caller_identity" "current" {}
 
@@ -35,9 +35,9 @@ data "aws_iam_policy_document" "gha_trust" {
   for_each = {
     # PR checks: any pull_request run in this repo.
     plan = "repo:${var.github_repository}:pull_request"
-    # Deploy: only jobs bound to the `production` GitHub environment, so
-    # environment protection rules (required reviewers) gate every apply.
-    apply = "repo:${var.github_repository}:environment:production"
+    # Apply and deploys: only jobs bound to the `prod` GitHub
+    # environment, so its protection rules (required reviewers) gate them.
+    apply = "repo:${var.github_repository}:environment:prod"
   }
 
   statement {
@@ -137,25 +137,12 @@ resource "aws_iam_role_policy" "gha_apply" {
   policy = data.aws_iam_policy_document.gha_apply.json
 }
 
-# --- Snowflake: CI service user ----------------------------------------------
+# --- Snowflake: CI identity --------------------------------------------------
 
-# Key-pair auth rather than workload identity: snowflake_service_user can't
-# set WORKLOAD_IDENTITY yet, and Terraform's provider already uses JWT. One
-# identity covers terraform, the Snowflake CLI, and the eval runner.
-resource "snowflake_service_user" "github_actions" {
-  name              = var.ci_snowflake_user_name
-  comment           = "GitHub Actions CI/CD for ${var.github_repository}"
-  rsa_public_key    = var.ci_snowflake_rsa_public_key
-  default_role      = var.snowflake_role
-  default_warehouse = var.snowflake_warehouse_name
-}
-
-# Same role Terraform runs as locally. Narrow this once the planned
-# loader / dbt / BI role split lands.
-resource "snowflake_grant_account_role" "github_actions" {
-  role_name = var.snowflake_role
-  user_name = snowflake_service_user.github_actions.name
-}
+# No service user: CI signs in as the maintainer's own Snowflake user with
+# a key pair (SNOWFLAKE_USER variable, SNOWFLAKE_PRIVATE_KEY secret), since
+# creating users needs privileges this project doesn't have. Swap in a
+# snowflake_service_user here if that changes.
 
 # --- Snowflake: dbt deps from inside Snowflake --------------------------------
 

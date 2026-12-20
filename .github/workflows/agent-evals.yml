@@ -1,0 +1,45 @@
+name: Agent evals
+
+# Manual only (Actions → Agent evals → Run workflow): a run costs real
+# Snowflake credits, so it's started deliberately, after an agent or
+# semantic view change worth measuring. Starts the run and exits; scores
+# land in Snowsight under the agent's Evaluations tab, and
+# evals/cortex_agent/run_eval.sql reads them by SQL.
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: What's being tested; prefixes the run name
+        required: true
+        default: manual
+
+permissions:
+  contents: read
+
+jobs:
+  agent-evals:
+    name: Start agent evals
+    runs-on: ubuntu-latest
+    environment: prod
+    env:
+      SNOWFLAKE_AUTHENTICATOR: SNOWFLAKE_JWT
+      SNOWFLAKE_ACCOUNT: ${{ vars.SNOWFLAKE_ORGANIZATION_NAME }}-${{ vars.SNOWFLAKE_ACCOUNT_NAME }}
+      SNOWFLAKE_USER: ${{ vars.SNOWFLAKE_USER }}
+      SNOWFLAKE_ROLE: ${{ vars.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_WAREHOUSE: ${{ vars.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_DATABASE: ${{ vars.SNOWFLAKE_DATABASE }}
+      SNOWFLAKE_SCHEMA: ${{ vars.SNOWFLAKE_SEMANTIC_SCHEMA }}
+      SNOWFLAKE_PRIVATE_KEY_RAW: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+      PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+      LABEL: ${{ inputs.label }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: snowflakedb/snowflake-actions@v3
+        with:
+          cli-version: "3.32"
+
+      # Rebuilds the cases and dataset if eval_cases.sql changed, uploads the
+      # config, starts the run and writes the job summary; doesn't wait.
+      - name: Start evaluation
+        run: evals/cortex_agent/run_eval.sh --label "$LABEL" -- -x

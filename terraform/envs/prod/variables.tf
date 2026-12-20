@@ -116,17 +116,6 @@ variable "tf_state_key_prefix" {
   default     = "cricket-scorecards/"
 }
 
-variable "ci_snowflake_user_name" {
-  description = "Snowflake service user GitHub Actions authenticates as"
-  type        = string
-  default     = "CC_STATS_GITHUB_ACTIONS"
-}
-
-variable "ci_snowflake_rsa_public_key" {
-  description = "Public key (PEM body, no header/footer lines) for the CI service user. The private half goes in the SNOWFLAKE_PRIVATE_KEY GitHub secret only."
-  type        = string
-}
-
 variable "snowflake_load_task_started" {
   description = "Run the scorecard load task on its daily schedule. Off while loads are triggered by hand (EXECUTE TASK)."
   type        = bool

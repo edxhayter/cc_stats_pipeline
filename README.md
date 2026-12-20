@@ -74,18 +74,18 @@ next step.
 
 ![CI/CD flow](docs/diagrams/cicd-flow-aws.drawio.png)
 
-In draft (PR #4); deploys are manual until it lands. One workflow on merge
-to `main`, in three steps:
+In draft (PR #4); deploys are manual until it lands.
 
-1. **Infra** — `terraform apply` (S3 backend, native locking) updates AWS +
-   Snowflake objects: the agent and its skills, the load and dbt tasks, and
-   the external access integration dbt needs.
-2. **dbt** — `scripts/dbt-deploy/deploy.sh` (Snowflake CLI) adds a new
-   version to the `DBT PROJECT` object and builds it; from then on the dbt
-   task builds that version after every load.
-3. **Evals** — an eval run starts against the updated agent.
+- **Every PR:** `terraform plan` (in the job summary) and `dbt parse`.
+- **Merge to `main`:** if the dbt project changed,
+  `scripts/dbt-deploy/deploy.sh` adds a new version to the `DBT PROJECT` and
+  builds it; from then on the dbt task builds that version after every load.
+- **By hand:** `terraform apply` (infra changes rarely; apply deliberately,
+  after reading the PR's plan) and the agent evals (each run costs credits).
 
-Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. After a deploy, the Cortex Agent evals (`evals/cortex_agent/`) are started in Snowflake against the deployed agent; scores are read in Snowsight — report-only. Setup, identities, and the full list of GitHub variables: [docs/cicd.md](docs/cicd.md).
+CI signs in to Snowflake as the maintainer's own user with a key pair, as
+creating a service user isn't available. Setup, identities, and the full
+list of GitHub variables and secrets: [docs/cicd.md](docs/cicd.md).
 
 ## Decisions
 
@@ -108,7 +108,7 @@ Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. Afte
 | Agent skills | Defined in Terraform alongside the agent | They're part of the agent, so they deploy with it, not with the evals |
 | Agent evals | Behaviour-focused cases against live data, plus a small fixed-fact subset | No frozen data clone or twin agent to maintain; data correctness belongs to dbt tests |
 | Orchestration | None — Snowflake Task `AFTER` dependencies only | Two dependent steps in one system don't justify Airflow/Step Functions; MWAA runs ~24/7 regardless of load (~$358/mo base) |
-| CI/CD | One deploy workflow: Terraform for infra, then the Snowflake CLI for dbt code | dbt changes on most PRs and infra rarely; deploying dbt through Terraform would mean hand-rolled file uploads, state-lock churn and losing project history on replace. dbt waits for infra because the project depends on it |
+| CI/CD | dbt deploys on merge via the Snowflake CLI; Terraform apply and agent evals run by hand | dbt changes on most PRs and infra rarely; deploying dbt through Terraform would mean hand-rolled file uploads, state-lock churn and losing project history on replace. Applies should be deliberate, and eval runs cost credits |
 
 ## Terraform resources
 
@@ -132,7 +132,7 @@ Every PR runs `terraform plan` (posted to the job summary) and `dbt parse`. Afte
 - `snowflake_stage` + `snowflake_execute` for the agent's skills
 - `snowflake_stage` + `snowflake_file_format` for the eval config
 - `check` that web search is enabled on the account
-- CI/CD identities (`ci.tf`): GitHub OIDC provider + plan/apply roles, Snowflake CI service user, external access integration for `dbt deps`
+- CI/CD identities (`ci.tf`): GitHub OIDC provider + plan/apply roles, external access integration for `dbt deps`
 
 **Snowflake — planned, not yet built**
 - `snowflake_role` + grants (loader / dbt / agent users, separated)
@@ -223,6 +223,6 @@ Then `dbt build` (seeds load as part of it) and the warnings clear.
 4. ~~dbt marts~~ ✅
 5. ~~Semantic view + Cortex Agent, with evals~~ ✅
 6. ~~dbt task, chained `AFTER` the load task~~ ✅
-7. CI/CD pipelines (PR checks, infra apply, dbt deploy, agent evals) — built, see [docs/cicd.md](docs/cicd.md); needs the one-off bootstrap
+7. CI/CD pipelines (PR checks, dbt deploy on merge; infra apply and agent evals on demand) — built, see [docs/cicd.md](docs/cicd.md); needs the one-off bootstrap
 8. UAT environment for the agent
 9. BI tool connection

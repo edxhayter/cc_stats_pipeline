@@ -16,13 +16,12 @@ provider "snowflake" {
   # Resources the 2.x provider still treats as preview: the Cortex Agent
   # (cortex_agent.tf), the generic file format/stage/storage
   # integration/table resources used by the ingest module and agent_evals.tf,
-  # the parameters data source behind the web search check, and the network
-  # rule/external access integration in ci.tf.
+  # the parameters data source behind the web search check, and the external
+  # access integration in ci.tf.
   preview_features_enabled = [
     "snowflake_cortex_agent_resource",
     "snowflake_external_access_integration_resource",
     "snowflake_file_format_resource",
-    "snowflake_network_rule_resource",
     "snowflake_parameters_datasource",
     "snowflake_stage_resource",
     "snowflake_storage_integration_resource",

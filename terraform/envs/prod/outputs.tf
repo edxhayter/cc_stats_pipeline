@@ -38,7 +38,7 @@ output "gha_terraform_plan_role_arn" {
 }
 
 output "gha_terraform_apply_role_arn" {
-  description = "Set as GitHub variable AWS_APPLY_ROLE_ARN (production environment)"
+  description = "Set as GitHub variable AWS_APPLY_ROLE_ARN (prod environment)"
   value       = aws_iam_role.gha_terraform_apply.arn
 }
 
