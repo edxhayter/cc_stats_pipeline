@@ -48,18 +48,30 @@ answers to common questions.
 
 ## Workflow
 
-Terraform updates the agent directly, then the evals score it:
+Terraform updates the agent directly. Then the evaluations score it.
+
+To start a run from GitHub, go to **Actions**, select **Agent evals**, then
+select **Run workflow**. Give a label for the run. The workflow starts the
+run and does not wait for it.
+
+To start a run on your computer, use these commands:
 
 ```sh
 terraform -chdir=terraform/envs/prod apply
 SNOWFLAKE_DATABASE=<db> evals/cortex_agent/run_eval.sh --label <what> --wait -- -c <connection>
 ```
 
-The evals run against the live agent, so they report on a change rather
-than gate it. A UAT environment, where the evals run before a change
-reaches prod, is the intended next step. Until then, don't "Publish" the
-agent in Snowsight: that commits a version, and users would then get it
-instead of Terraform's updates.
+NOTE: The evaluations do not start automatically. Each run uses Snowflake
+credits. Start a run only when a change to the agent or the semantic view
+needs a measurement.
+
+The evaluations run against the live agent. Thus, they report on a change,
+but do not stop it. The next step is a UAT environment, where the
+evaluations run before a change gets to prod.
+
+CAUTION: Do not select **Publish** for the agent in Snowsight. Publish
+commits a version. Users then get that version, not the updates from
+Terraform.
 
 Run the evals two or three times: agent orchestration is non-deterministic, so
 find the normal range before treating one drop as a regression.

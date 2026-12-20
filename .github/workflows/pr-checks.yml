@@ -45,6 +45,9 @@ jobs:
       - uses: ./.github/actions/terraform-setup
         with:
           aws-role-arn: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          state-key: ${{ vars.TF_STATE_KEY }}
 
       - name: terraform fmt
         run: terraform fmt -check -recursive ../..

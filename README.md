@@ -17,9 +17,10 @@ build` parses the raw text with SQL into staging, intermediate and mart
 models → the marts feed a Snowflake Semantic View → the semantic view is
 the Cortex Analyst tool of the `CRICKET_SCORECARDS_ANALYST` agent.
 
-`dbt build` runs on Snowflake as a `DBT PROJECT`, from a task chained
-`AFTER` the load task. No external orchestrator (Airflow, Step Functions) —
-see [Decisions](#decisions).
+dbt runs in Snowflake as a `DBT PROJECT` object. A Snowflake task runs
+`dbt build` after each load. The project does not use an external
+orchestrator, for example Airflow or Step Functions. Refer to
+[Decisions](#decisions).
 
 ## Cortex Agent
 
@@ -74,18 +75,21 @@ next step.
 
 ![CI/CD flow](docs/diagrams/cicd-flow-aws.drawio.png)
 
-In draft (PR #4); deploys are manual until it lands.
+The CI/CD workflows are in draft (PR #4). Until the merge of PR #4, all
+deployments are manual.
 
-- **Every PR:** `terraform plan` (in the job summary) and `dbt parse`.
-- **Merge to `main`:** if the dbt project changed,
-  `scripts/dbt-deploy/deploy.sh` adds a new version to the `DBT PROJECT` and
-  builds it; from then on the dbt task builds that version after every load.
-- **By hand:** `terraform apply` (infra changes rarely; apply deliberately,
-  after reading the PR's plan) and the agent evals (each run costs credits).
+| When | What occurs |
+|---|---|
+| Each pull request (PR) | `terraform plan` runs. The plan shows in the job summary. `dbt parse` runs. |
+| Merge to `main`, if the dbt project changed | `scripts/dbt-deploy/deploy.sh` adds a new version to the `DBT PROJECT` object and builds it. After that, the dbt task builds this version after each load. |
+| Manual start only | `terraform apply`. The infrastructure changes rarely, so an apply must be a deliberate action. Read the plan in the PR first. |
+| Manual start only | The agent evaluations. Each run uses Snowflake credits. |
 
-CI signs in to Snowflake as the maintainer's own user with a key pair, as
-creating a service user isn't available. Setup, identities, and the full
-list of GitHub variables and secrets: [docs/cicd.md](docs/cicd.md).
+CI logs in to Snowflake as the maintainer's own user, with a key pair. The
+project cannot create a service user.
+
+For the setup, the identities, and the GitHub variables and secrets, refer
+to [docs/cicd.md](docs/cicd.md).
 
 ## Decisions
 
@@ -99,7 +103,7 @@ list of GitHub variables and secrets: [docs/cicd.md](docs/cicd.md).
 | Ingestion trigger | Scheduled `COPY INTO` via Snowflake Task (not Snowpipe), daily | Matches batch framing (scorecards arrive in batches, not continuously); no SQS/event infra |
 | Warehouse | Existing warehouse referenced, not created | Already provisioned |
 | Raw file parsing | Pure SQL in dbt (gaps-and-islands + regex), not Python/Snowpark | Prototyped and validated against a real sample file |
-| dbt hosting | **dbt Projects on Snowflake** (native) | No Fargate/ECR/container infra; scheduled via `EXECUTE DBT PROJECT` |
+| dbt hosting | **dbt Projects on Snowflake** (native). A task runs `EXECUTE DBT PROJECT` after the load task. | No Fargate, ECR or container infrastructure |
 | Mart materialisation | Marts as tables; staging and intermediate as views | Marts are queried repeatedly by the agent; views made a full build take ~17 minutes vs ~1 |
 | Semantic layer | Snowflake Semantic Views via `dbt_semantic_view` package, with verified queries | Free, native, what Cortex Analyst actually reads |
 | Match Factor | Per-match blend for single games; pooled over matches for periods | A zero-runs spell is rewarded rather than NULLed; pooling stops one freak match dominating a season |
@@ -108,7 +112,7 @@ list of GitHub variables and secrets: [docs/cicd.md](docs/cicd.md).
 | Agent skills | Defined in Terraform alongside the agent | They're part of the agent, so they deploy with it, not with the evals |
 | Agent evals | Behaviour-focused cases against live data, plus a small fixed-fact subset | No frozen data clone or twin agent to maintain; data correctness belongs to dbt tests |
 | Orchestration | None — Snowflake Task `AFTER` dependencies only | Two dependent steps in one system don't justify Airflow/Step Functions; MWAA runs ~24/7 regardless of load (~$358/mo base) |
-| CI/CD | dbt deploys on merge via the Snowflake CLI; Terraform apply and agent evals run by hand | dbt changes on most PRs and infra rarely; deploying dbt through Terraform would mean hand-rolled file uploads, state-lock churn and losing project history on replace. Applies should be deliberate, and eval runs cost credits |
+| CI/CD | The Snowflake CLI deploys dbt on merge. Terraform apply and the agent evaluations start manually. | dbt changes in most PRs. The infrastructure changes rarely. A dbt deployment through Terraform needs a custom file upload, locks the state at each change, and deletes the project history on replacement. An apply must be a deliberate action. Each evaluation run uses credits. |
 
 ## Terraform resources
 
@@ -132,7 +136,11 @@ list of GitHub variables and secrets: [docs/cicd.md](docs/cicd.md).
 - `snowflake_stage` + `snowflake_execute` for the agent's skills
 - `snowflake_stage` + `snowflake_file_format` for the eval config
 - `check` that web search is enabled on the account
-- CI/CD identities (`ci.tf`): GitHub OIDC provider + plan/apply roles, external access integration for `dbt deps`
+- `snowflake_network_rule` + `snowflake_external_access_integration` (`ci.tf`): Snowflake uses them to run `dbt deps`
+
+**AWS — CI/CD (`ci.tf`)**
+- GitHub OIDC provider
+- `gha-cc-stats-terraform-plan` role (PR plans) and `gha-cc-stats-terraform-apply` role (`prod` environment only)
 
 **Snowflake — planned, not yet built**
 - `snowflake_role` + grants (loader / dbt / agent users, separated)
@@ -152,22 +160,24 @@ Design and conventions: [docs/dbt-modeling-plan.md](docs/dbt-modeling-plan.md).
 
 ### Deploying to Snowflake
 
-The project runs on Snowflake as the `CC_SCORECARD_TRANSFORM` `DBT PROJECT`.
-The dbt task (`terraform/envs/prod/dbt_task.tf`) runs `dbt build` against
-its latest version after every load. The deploy workflow adds a version on
-every merge; to deploy by hand:
+The project runs in Snowflake as the `CC_SCORECARD_TRANSFORM` `DBT PROJECT`
+object. The dbt task (`terraform/envs/prod/dbt_task.tf`) runs `dbt build`
+on the latest version after each load.
+
+The `dbt-deploy.yml` workflow adds a new version when a merge changes the
+dbt project. To deploy manually, run this command:
 
 ```sh
 SNOWFLAKE_DATABASE=<db> SNOWFLAKE_ROLE=<role> SNOWFLAKE_WAREHOUSE=<wh> \
   scripts/dbt-deploy/deploy.sh -- -c <connection>
 ```
 
-The script uploads a clean copy of the project with a generated,
-secret-free profile (your local `profiles.yml` stays local). `DRY_RUN=1`
-lists what would be uploaded.
+The script uploads a clean copy of the project with a generated profile.
+The profile does not contain secrets. Your local `profiles.yml` stays on
+your computer. To see the files that the script uploads, set `DRY_RUN=1`.
 
-To load and build now rather than on schedule, execute the load task; the
-dbt task follows it:
+To load and build immediately, run the load task. The dbt task runs after
+it:
 
 ```sql
 EXECUTE TASK <db>.CRICKET_SCORECARDS_RAW.SCORECARD_LINES_LOAD_TASK;
@@ -209,7 +219,7 @@ Then `dbt build` (seeds load as part of it) and the warnings clear.
 
 ## Open items
 
-- CI/CD: the one-off bootstrap in [docs/cicd.md](docs/cicd.md) before the workflows can run
+- CI/CD: do the one-time setup in [docs/cicd.md](docs/cicd.md). The workflows cannot run before the setup.
 - UAT environment for the agent, with evals gating promotion to prod
 - Visual requests: Sonnet sometimes answers with Cortex Analyst's built-in chart instead of the dashboard skill
 - Batting Match Factor: whether to blend like bowling (see the modeling doc)
@@ -223,6 +233,6 @@ Then `dbt build` (seeds load as part of it) and the warnings clear.
 4. ~~dbt marts~~ ✅
 5. ~~Semantic view + Cortex Agent, with evals~~ ✅
 6. ~~dbt task, chained `AFTER` the load task~~ ✅
-7. CI/CD pipelines (PR checks, dbt deploy on merge; infra apply and agent evals on demand) — built, see [docs/cicd.md](docs/cicd.md); needs the one-off bootstrap
+7. CI/CD pipelines (PR checks, dbt deployment on merge, manual apply and evaluations). Built. Refer to [docs/cicd.md](docs/cicd.md). The one-time setup is necessary.
 8. UAT environment for the agent
 9. BI tool connection

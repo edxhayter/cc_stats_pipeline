@@ -1,151 +1,288 @@
 # CI/CD
 
-GitHub Actions, four workflows. Only dbt deploys automatically; infra and
-evals are started by hand (Actions → workflow → **Run workflow**).
+## Overview
 
-| Workflow | Trigger | Does |
+This project uses four GitHub Actions workflows. Only the dbt deployment
+starts automatically. You start the Terraform apply and the agent
+evaluations manually.
+
+| Workflow | Starts | Does |
 |---|---|---|
-| `pr-checks.yml` | PR to `main` | `terraform fmt/validate/plan` (plan in the job summary); `dbt parse` |
-| `dbt-deploy.yml` | merge to `main` touching the dbt project; manual | dbt deploy + build |
-| `terraform-apply.yml` | manual only | `terraform plan` + `apply` |
-| `agent-evals.yml` | manual only, with a run label | starts an agent eval run in Snowflake |
+| `pr-checks.yml` | On each pull request (PR) to `main` | Runs `terraform fmt`, `validate` and `plan`. Shows the plan in the job summary. Runs `dbt parse`. |
+| `dbt-deploy.yml` | On merge to `main`, if the dbt project changed. Also manually. | Deploys a new version of the dbt project. Builds it. |
+| `terraform-apply.yml` | Manually only | Runs `terraform plan` and `terraform apply`. |
+| `agent-evals.yml` | Manually only. You give a label for the run. | Starts an agent evaluation run in Snowflake. |
 
 ```
-PR ──► terraform plan (read it here)
-   └─► dbt parse (no Snowflake connection)
+PR ──────► terraform plan            (read the plan here)
+     └───► dbt parse                 (no connection to Snowflake)
 
-merge ──► dbt deploy ─► dbt build prod          (only if dbt changed)
+merge ───► dbt deploy ─► dbt build   (only if the dbt project changed)
 
-by hand ──► terraform apply                      (when infra changed)
-by hand ──► agent evals                          (when worth measuring)
+manual ──► terraform apply           (when the infrastructure changes)
+manual ──► agent evals               (when a change needs a measurement)
 ```
 
-**Why apply and evals are manual.** Infra changes rarely and an apply
-should be deliberate: the PR's plan shows what it would do, and you run the
-apply when you're ready. Eval runs cost Snowflake credits, so they run when
-an agent or semantic view change is worth measuring, not on every merge.
+To start a manual workflow, go to **Actions**, select the workflow, then
+select **Run workflow**.
 
-**Order when a PR needs both.** dbt needs some infra (the external access
-integration for `dbt deps`, the dbt task). If a PR adds infra that dbt
-depends on, run **Terraform apply** from the PR branch before merging, so
-the dbt deploy on merge finds it.
+## Why the apply and the evaluations are manual
 
-**dbt.** The deploy step is `scripts/dbt-deploy/deploy.sh`, the same script
-used by hand; each deploy adds a version to the `CC_SCORECARD_TRANSFORM`
-`DBT PROJECT`, and the dbt task (`terraform/envs/prod/dbt_task.tf`) builds
-the latest version after every scorecard load. PRs only parse the project;
-models and tests run for real on merge, so a model that fails at runtime
-fails the deploy rather than the PR. Fine for a single-maintainer project;
-add a slim CI build if that changes.
+- **Terraform apply.** The infrastructure changes rarely. An apply must be
+  a deliberate action. Read the plan in the PR before you start the apply.
+- **Agent evaluations.** Each run uses Snowflake credits. Start a run only
+  when a change to the agent or the semantic view needs a measurement.
 
-**Evals** run entirely in Snowflake (`EXECUTE_AI_EVALUATION`) via
-`evals/cortex_agent/run_eval.sh`, which rebuilds the cases and dataset if
-`eval_cases.sql` changed, uploads the config, starts the run and exits.
-Scores are in Snowsight under the agent's **Evaluations** tab, or via
+## dbt deployment
+
+- The workflow runs `scripts/dbt-deploy/deploy.sh`. A manual deployment
+  uses the same script.
+- Each deployment adds a new version to the `CC_SCORECARD_TRANSFORM` DBT
+  PROJECT object.
+- The dbt task builds the latest version after each scorecard load. The
+  task is in `terraform/envs/prod/dbt_task.tf`.
+- The PR checks only parse the dbt project. The models and tests run after
+  the merge. Thus, a model that fails at run time stops the deployment, not
+  the PR check.
+
+NOTE: The PR checks do not run the models. For a single maintainer, this is
+sufficient. If more people contribute, add a dbt build to the PR checks.
+
+## Changes to the infrastructure and dbt in one PR
+
+The dbt project needs these Terraform objects:
+
+- The external access integration `CC_STATS_DBT_DEPS`. Snowflake uses it
+  to run `dbt deps`.
+- The dbt task.
+
+If a PR adds infrastructure that dbt needs, do these steps:
+
+1. Start the **Terraform apply** workflow on the PR branch.
+2. Make sure that the apply is successful.
+3. Merge the PR.
+
+The dbt deployment then finds the new objects.
+
+## Agent evaluations
+
+The evaluations run in Snowflake (`EXECUTE_AI_EVALUATION`). The workflow
+runs `evals/cortex_agent/run_eval.sh`. The script does these steps:
+
+1. It rebuilds the cases and the dataset if `eval_cases.sql` changed.
+2. It uploads the configuration.
+3. It starts the run.
+
+The workflow does not wait for the run to complete. To see the scores, go
+to Snowsight. Select **AI & ML**, then **Agents**, then
+`CRICKET_SCORECARDS_ANALYST`, then **Evaluations**. You can also use
 `evals/cortex_agent/run_eval.sql`.
 
 ## Identities
 
-| Where | Identity | Auth |
+| Where | Identity | Authentication |
 |---|---|---|
-| AWS, PR plan | `gha-cc-stats-terraform-plan` — read-only + state | GitHub OIDC, any `pull_request` in this repo |
-| AWS, apply | `gha-cc-stats-terraform-apply` — read-only + state + project bucket/KMS/IAM principals | GitHub OIDC, `prod` environment only |
-| Snowflake, everything | the maintainer's own user and role | Key pair |
+| AWS, PR plan | `gha-cc-stats-terraform-plan`. Read-only access and access to the state. | GitHub OIDC. Only `pull_request` runs in this repository. |
+| AWS, apply | `gha-cc-stats-terraform-apply`. Read-only access, access to the state, and write access to the project bucket, KMS and IAM principals. | GitHub OIDC. Only jobs in the `prod` environment. |
+| Snowflake, all jobs | The maintainer's own Snowflake user and role | Key pair |
 
-The AWS roles are in `terraform/envs/prod/ci.tf`. The apply role has no IAM
-rights over the `gha-*` roles, so CI can't widen its own access — changes
-to `ci.tf`'s roles need a local apply.
+The AWS roles are in `terraform/envs/prod/ci.tf`. The apply role cannot
+change the `gha-*` roles. Thus, CI cannot increase its own access. To
+change the CI roles, do a local apply.
 
-**Snowflake runs as you.** Creating a service user needs privileges this
-project doesn't have, so CI uses your own user with a key pair. What that
-means:
+### Snowflake identity
 
-- Everything CI does shows in Snowflake as you, with your role.
-- The private key sits in GitHub secrets. Anyone with write access to the
-  repo could use it from a workflow, so keep write access to yourself.
-  Secrets aren't passed to workflows from forks.
-- Prefer a **second key** for CI over copying your local one: Snowflake
-  users hold two public keys (`RSA_PUBLIC_KEY` and `RSA_PUBLIC_KEY_2`), so
-  CI's key can be revoked without breaking your local setup. If you can't
-  set the second key on your own user, the existing key works.
+CI uses your own Snowflake user with a key pair. The project cannot create
+a service user. This has these effects:
 
-Swap in a `snowflake_service_user` (in `ci.tf`) if the privileges ever
-become available.
+- Snowflake shows each CI action as your user, with your role.
+- GitHub keeps the private key as a secret.
+- GitHub does not give secrets to workflows from forks.
 
-## One-off bootstrap
+CAUTION: A person with write access to the repository can use the key in a
+workflow. Give write access only to the maintainer.
 
-CI can't create the identities it runs as, so this happens locally once.
+Use a second key for CI. Do not copy your local key. A Snowflake user can
+have two public keys: `RSA_PUBLIC_KEY` and `RSA_PUBLIC_KEY_2`. With a
+second key, you can remove the CI key and keep your local key. If you
+cannot set the second key on your user, use your local key.
 
-1. Choose CI's Snowflake key. To add a second one (recommended):
+If the privilege to create a service user becomes available, add a
+`snowflake_service_user` resource to `ci.tf`.
+
+## One-time setup
+
+CI cannot create the identities that it uses. Do these steps one time, on
+your computer.
+
+### 1. Select the Snowflake key for CI
+
+To use a second key (recommended):
+
+1. Make the key pair:
    ```sh
    openssl genrsa 2048 | openssl pkcs8 -topk8 -v2 aes256 -inform PEM -out ci_key.p8
    openssl rsa -in ci_key.p8 -pubout -out ci_key.pub
    ```
-   then, in Snowflake, as yourself:
-   `ALTER USER "<your user>" SET RSA_PUBLIC_KEY_2 = '<ci_key.pub body, no BEGIN/END lines>';`
-   Otherwise use the key Terraform already uses locally
-   (`snowflake_private_key_path`). Either way it must be encrypted — the
-   workflows expect a passphrase. Keep key files out of the repo (`*.p8` /
-   `*.pub` are gitignored).
-2. In `terraform.tfvars` set `tf_state_bucket_name`. If this AWS account
-   already has a GitHub OIDC provider, set
+2. In Snowflake, set the public key on your user:
+   ```sql
+   ALTER USER "<your user>" SET RSA_PUBLIC_KEY_2 = '<body of ci_key.pub, without the BEGIN and END lines>';
+   ```
+
+To use your local key, use the file in `snowflake_private_key_path`.
+
+NOTE: The key must have a passphrase. The workflows use the passphrase.
+
+CAUTION: Do not add key files to the repository. Git ignores `*.p8` and
+`*.pub`.
+
+### 2. Set the Terraform variables
+
+1. In `terraform.tfvars`, set `tf_state_bucket_name`. Use the `bucket`
+   value from `backend.hcl`.
+2. If the daily load must run, set `snowflake_load_task_started = true`.
+3. If this AWS account already has a GitHub OIDC provider, set
    `create_github_oidc_provider = false`.
-3. `terraform apply` locally. Creating the external access integration
-   needs a role with `CREATE INTEGRATION` on the account. To have the dbt
-   task working before the first CI deploy, deploy dbt by hand too:
-   `SNOWFLAKE_DATABASE=<db> SNOWFLAKE_ROLE=<role> SNOWFLAKE_WAREHOUSE=<wh>
-   scripts/dbt-deploy/deploy.sh -- -c <connection>`.
-4. Create a `prod` environment in the repo settings and add
-   required reviewers — it gates every apply, dbt deploy and eval run.
-5. Add the variables and secrets below.
+
+### 3. Apply locally
+
+1. Log in to AWS:
+   ```sh
+   aws sso login --profile <profile>
+   ```
+2. Make a plan and read it:
+   ```sh
+   cd terraform/envs/prod
+   terraform plan -out=ci.tfplan
+   ```
+3. Make sure that the plan does not change or destroy resources that you
+   did not expect.
+4. Apply the plan:
+   ```sh
+   terraform apply ci.tfplan
+   ```
+
+NOTE: The role must have the `CREATE INTEGRATION` privilege on the account.
+Terraform needs it to create the external access integration.
+
+### 4. Deploy dbt manually
+
+Deploy dbt before the next scheduled load. If you do not, the dbt task has
+no project to run.
+
+```sh
+SNOWFLAKE_DATABASE=<database> SNOWFLAKE_ROLE=<role> SNOWFLAKE_WAREHOUSE=<warehouse> \
+  scripts/dbt-deploy/deploy.sh -- -c <connection>
+```
+
+### 5. Make the GitHub environment
+
+1. In the repository, go to **Settings**, then **Environments**.
+2. Make an environment with the name `prod`.
+3. Add required reviewers.
+
+The reviewers approve each Terraform apply, dbt deployment and evaluation
+run.
+
+CAUTION: The environment name must be `prod`. The AWS apply role trusts
+only this name.
+
+### 6. Set the GitHub variables and secrets
+
+Do the steps in the next section.
 
 ## GitHub variables and secrets
 
-Repository **variables** (Settings → Secrets and variables → Actions →
-Variables). Not secret — configuration the workflows pass to Terraform in
-place of the gitignored `terraform.tfvars`:
+Set all variables and secrets at the repository level. Go to **Settings**,
+then **Secrets and variables**, then **Actions**.
+
+CAUTION: Do not set them on the `prod` environment. The PR plan job does not
+run in an environment, so it cannot read environment values. The job cannot
+use an environment, because the AWS plan role trusts only `pull_request`
+runs.
+
+### Variables
+
+The variables are not secret. They replace `terraform.tfvars`, which is not
+in the repository.
 
 | Name | Value |
 |---|---|
-| `AWS_REGION` | e.g. `eu-west-2` |
+| `AWS_REGION` | The AWS region, for example `eu-west-2` |
 | `AWS_PLAN_ROLE_ARN` | `terraform output gha_terraform_plan_role_arn` |
-| `AWS_APPLY_ROLE_ARN` | `terraform output gha_terraform_apply_role_arn` (can live on the `prod` environment instead) |
-| `TF_STATE_BUCKET` | `backend.hcl` `bucket` |
-| `TF_STATE_KEY` | `backend.hcl` `key` |
-| `LANDING_BUCKET_NAME` | `terraform.tfvars` |
-| `SNOWFLAKE_ORGANIZATION_NAME` | `terraform.tfvars` |
-| `SNOWFLAKE_ACCOUNT_NAME` | `terraform.tfvars` |
-| `SNOWFLAKE_USER` | your Snowflake user (`snowflake_user` in `terraform.tfvars`) |
-| `SNOWFLAKE_ROLE` | `terraform.tfvars` |
-| `SNOWFLAKE_WAREHOUSE` | `terraform.tfvars` |
-| `SNOWFLAKE_DATABASE` | `terraform.tfvars` |
-| `SNOWFLAKE_SEMANTIC_SCHEMA` | e.g. `CRICKET_SCORECARDS` |
-| `SNOWFLAKE_STORAGE_AWS_IAM_USER_ARN` | second-pass value from `terraform.tfvars` |
-| `SNOWFLAKE_STORAGE_AWS_EXTERNAL_ID` | second-pass value from `terraform.tfvars` |
-| `SNOWFLAKE_LOAD_TASK_STARTED` | `true` once the daily load should run; unset means `false` |
+| `AWS_APPLY_ROLE_ARN` | `terraform output gha_terraform_apply_role_arn` |
+| `TF_STATE_BUCKET` | The `bucket` value in `backend.hcl` |
+| `TF_STATE_KEY` | The `key` value in `backend.hcl` |
+| `LANDING_BUCKET_NAME` | From `terraform.tfvars` |
+| `SNOWFLAKE_ORGANIZATION_NAME` | From `terraform.tfvars` |
+| `SNOWFLAKE_ACCOUNT_NAME` | From `terraform.tfvars` |
+| `SNOWFLAKE_USER` | Your Snowflake user (`snowflake_user` in `terraform.tfvars`) |
+| `SNOWFLAKE_ROLE` | From `terraform.tfvars` |
+| `SNOWFLAKE_WAREHOUSE` | From `terraform.tfvars` |
+| `SNOWFLAKE_DATABASE` | From `terraform.tfvars` |
+| `SNOWFLAKE_SEMANTIC_SCHEMA` | The dbt schema, for example `CRICKET_SCORECARDS` |
+| `SNOWFLAKE_STORAGE_AWS_IAM_USER_ARN` | The second-pass value in `terraform.tfvars` |
+| `SNOWFLAKE_STORAGE_AWS_EXTERNAL_ID` | The second-pass value in `terraform.tfvars` |
+| `SNOWFLAKE_LOAD_TASK_STARTED` | `true` if the daily load must run. If you do not set it, the value is `false`. |
 
-Any setting you change in your local `terraform.tfvars` must change here
-too, or the next CI apply reverts it.
+You can set `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_ROLE_ARN` only after the
+local apply. The apply makes the roles.
 
-Repository **secrets** (… → Actions → Secrets). Repository-level rather
-than on the `prod` environment, because the PR plan job needs them
-too and runs outside that environment:
+CAUTION: If you change a value in your local `terraform.tfvars`, change the
+GitHub variable too. If you do not, the next CI apply reverses your change.
+
+### Secrets
 
 | Name | Value |
 |---|---|
-| `SNOWFLAKE_PRIVATE_KEY` | contents of CI's `.p8` key file (step 1) |
-| `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` | its passphrase |
+| `SNOWFLAKE_PRIVATE_KEY` | The contents of the CI private key file (`.p8`) |
+| `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` | The passphrase of that key |
 
-AWS needs no secret: GitHub signs in through OIDC.
+AWS does not need a secret. GitHub uses OIDC to log in to AWS.
+
+### Commands
+
+You can set the values with the GitHub CLI. Run the commands from the
+repository root.
+
+```sh
+gh secret set SNOWFLAKE_PRIVATE_KEY < path/to/ci_key.p8
+gh secret set SNOWFLAKE_PRIVATE_KEY_PASSPHRASE   # prompts for the value
+
+gh variable set AWS_REGION --body <region>
+gh variable set TF_STATE_BUCKET --body <bucket>
+gh variable set TF_STATE_KEY --body <key>
+# ...one command for each variable in the table
+
+# After the local apply:
+gh variable set AWS_PLAN_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod output -raw gha_terraform_plan_role_arn)"
+gh variable set AWS_APPLY_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod output -raw gha_terraform_apply_role_arn)"
+```
+
+## Troubleshooting
+
+| Symptom | Cause | Action |
+|---|---|---|
+| In the job log, all `TF_VAR_*` values are empty. | The variables are on the `prod` environment, or are not set. | Set them at the repository level. |
+| The plan job cannot log in to AWS. | The local apply did not run, so the plan role does not exist. Or `AWS_PLAN_ROLE_ARN` is not set. | Do the local apply. Then set `AWS_PLAN_ROLE_ARN`. |
+| The apply job cannot log in to AWS. | The job is not in an environment with the name `prod`. | Make sure that the environment name is `prod`. |
+| The dbt deployment fails with an error about the dbt version. | Snowflake does not support the version in `deploy.sh`. | Set `DBT_VERSION` to a supported version. Snowflake's documentation lists them. |
 
 ## Notes
 
-- **dbt profile**: dbt Projects on Snowflake reads
-  `dbt_projects_profiles.yml`, generated in CI by
-  `.github/scripts/write-dbt-profiles.sh` so the database name stays out
-  of tracked code. Local dbt keeps using your own `profiles.yml`.
-- **Provider preview flags**: `providers.tf` enables the 2.x provider's
-  preview gates for the stage/file format/table/storage integration
-  resources the ingest module uses, as well as the new network rule and
-  external access integration. Expect the first CI plan to be the first
-  2.x plan of those resources — check it for drift before merging.
+- **dbt profile.** dbt Projects on Snowflake reads
+  `dbt_projects_profiles.yml`. `.github/scripts/write-dbt-profiles.sh` makes
+  this file during the deployment. Thus, the database name is not in the
+  repository. Local dbt uses your own `profiles.yml`.
+- **Local profile.** `deploy.sh` uploads a clean copy of the project. Your
+  local `profiles.yml` stays on your computer.
+- **Terraform setup action.** `.github/actions/terraform-setup` cannot read
+  the `vars` context. The workflows give the region, the state bucket and
+  the state key to the action as inputs.
+- **Provider preview features.** `providers.tf` enables the preview
+  features of the Snowflake provider 2.x for these resources:
+  - the stage, the file format, the table and the storage integration
+  - the Cortex Agent
+  - the external access integration
+
+  The network rule is stable in provider 2.20. Thus, it is not in the list.

@@ -49,6 +49,9 @@ jobs:
       - uses: ./.github/actions/terraform-setup
         with:
           aws-role-arn: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          state-key: ${{ vars.TF_STATE_KEY }}
 
       - name: terraform plan
         run: terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan

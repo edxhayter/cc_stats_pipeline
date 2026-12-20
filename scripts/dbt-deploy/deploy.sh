@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Deploy dbt/cc_scorecard_transform as a new version of its DBT PROJECT
-# object (dbt Projects on Snowflake). The deploy workflow runs this on every
-# merge to main; run it by hand the same way. The dbt task
-# (terraform/envs/prod/dbt_task.tf) builds the latest version after each
-# load.
+# object (dbt Projects on Snowflake). The dbt-deploy workflow runs this when
+# a merge to main changes the dbt project. For a manual deployment, use the
+# same script. The dbt task (terraform/envs/prod/dbt_task.tf) builds the
+# latest version after each load.
 #
 # Uploads a clean copy of the project: a local profiles.yml (key paths, a
 # passphrase), target/, logs/ and installed packages stay behind, and
