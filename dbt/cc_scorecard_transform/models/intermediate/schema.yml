@@ -19,15 +19,17 @@ models:
           - not_null
       - name: match_format
         description: >
-          TEST / ODI / T20 / T20I / FC_LEAGUE. T20I ("20 Over International")
+          TEST / ODI / T20 / T20I / FC_LEAGUE / LIST_A / HUNDRED. T20I ("20 Over International")
           was a real discovery, not anticipated in the original design —
           distinct from domestic T20 ("20 Over Trophy"), same bracketed
           "{ordinal} {type} (of N)" text structure as TEST/ODI. Validated
-          against all 173 files: zero UNKNOWN after adding it.
+          against all 173 files: zero UNKNOWN after adding it. LIST_A
+          (domestic 50-over "Challenge Trophy") and HUNDRED ("100 Ball
+          Trophy") arrived later, in the Aug 2026 files.
         tests:
           - accepted_values:
               arguments:
-                values: ['TEST', 'ODI', 'T20', 'T20I', 'FC_LEAGUE']
+                values: ['TEST', 'ODI', 'T20', 'T20I', 'FC_LEAGUE', 'LIST_A', 'HUNDRED']
               config:
                 severity: warn
 
@@ -97,12 +99,25 @@ models:
 
   - name: int_batting_rows
     description: >
-      One row per batting stint x team-innings x match (includes did-not-bat
-      rows). NOT strictly one row per (player, team-innings, match) — a
-      retired-hurt batter who returns is listed twice in the same innings,
-      confirmed in 1 of 173 real files (Sri Lanka's K Mendis, both innings,
-      "25 Jun 2026-WI v SL (1st TST).txt"). batting_position is the real
-      disambiguator.
+      One row per player x team-innings x match (includes did-not-bat
+      rows), with player_name resolved through seeds/player_name_overrides
+      so that two players sharing a printed name (Sri Lanka's two K Mendis)
+      are separate rows with separate names.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - source_file_name
+              - batting_team
+              - team_innings_number
+              - batting_position
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - source_file_name
+              - batting_team
+              - team_innings_number
+              - player_name
     columns:
       - name: source_file_name
         tests:
@@ -110,7 +125,16 @@ models:
       - name: batting_team
         tests:
           - not_null
+      - name: batting_position
+        description: Order in the scorecard listing, 1-11, starting at 1 for each innings.
+        tests:
+          - not_null
       - name: player_name
+        description: Resolved name — see seeds/player_name_overrides.
+        tests:
+          - not_null
+      - name: scorecard_name
+        description: The name as printed on the scorecard.
         tests:
           - not_null
       - name: dismissal_type
@@ -148,7 +172,17 @@ models:
                 where: "not did_not_bat"
 
   - name: int_bowling_rows
-    description: One row per bowler x team-innings x match.
+    description: >
+      One row per bowler x team-innings x match, with player_name resolved
+      through seeds/player_name_overrides.
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns:
+              - source_file_name
+              - bowling_team
+              - match_innings_sequence
+              - player_name
     columns:
       - name: source_file_name
         tests:
@@ -215,9 +249,15 @@ models:
           is populated whenever the player has any top-6 runs recorded.
       - name: batting_match_factor
         description: >
-          NULL when the peer pool has zero dismissals (extremely rare edge
-          case — would require every other top-6 batter in the match to
-          be not-out). Higher is better.
+          NULL when the peer pool has zero dismissals or zero runs
+          (extremely rare — every other top-6 batter not out, or all out
+          for ducks). Higher is better. Range-tested so a runaway ratio
+          fails the build rather than reaching the semantic view.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                max_value: 50
 
   - name: int_bowling_match_factor
     description: >
@@ -233,10 +273,18 @@ models:
           - not_null
       - name: bowling_match_factor
         description: >
-          NULL when the player took zero wickets in the match (own bowling
-          average is undefined, not zero) or when the peer pool took zero
-          wickets (extremely rare). Higher is better — ratio orientation
-          is inverted vs. batting since a lower bowling average is better.
+          Peer average divided by the player's blended own average, (own
+          runs + peer average) / (own wickets + 1). NULL when the player
+          took zero wickets in the match, or when the peer pool took no
+          wickets or conceded no runs (extremely rare). Higher is better —
+          ratio orientation is inverted vs. batting since a lower bowling
+          average is better. The blend caps it at own wickets + 1.
+        tests:
+          - dbt_utils.accepted_range:
+              arguments:
+                min_value: 0
+                inclusive: false
+                max_value: 50
 
   - name: int_fielding_dismissals
     description: >
@@ -271,20 +319,14 @@ models:
 
   - name: int_partnerships
     description: >
-      One row per partnership x team-innings x match. The Nth partnership
-      is the pair at batting_position N and N+1 (self-join, not a full
-      simulation — see model file for why this reduces mathematically to
-      that under the standard scorecard-analysis assumption of
-      non-decreasing dismissal-position order). Validated against the
-      Ham v Glm match: all 10 partnership_runs values match the raw
-      fall-of-wickets deltas exactly. how_ended correctly handles the
-      tail-of-innings edge case where the not-out survivor isn't the
-      higher position (confirmed real case: position 10 not out,
-      position 11 dismissed — the reverse of the general assumption).
-      Known limitation, not fixed: the one file with retired-hurt
-      (K Mendis, "25 Jun 2026-WI v SL (1st TST).txt") produces a
-      nonsensical self-partnership row (a player "partnering" themselves)
-      — accepted given the 1-in-173 rarity, not silently hidden.
+      One row per wicket stand x team-innings x match: the runs added for
+      each wicket, from the fall of wickets, plus the stand after the final
+      wicket when there is one (unbroken when two batters finished not out;
+      otherwise ended by a retirement). No batter names: the scorecard
+      doesn't record who was out at each wicket, and about four in ten
+      stands could have been more than one pair. The earlier N / N+1
+      pairing was wrong for at least 1,295 stands. Every innings' stands
+      sum to its total (assert_wicket_stands_sum_to_innings_total).
     columns:
       - name: source_file_name
         tests:

@@ -27,7 +27,17 @@ select
     case
         when it.wickets_lost > 0 then round(bw.wickets / it.wickets_lost * 100, 2)
     end as pct_of_team_innings_wickets,
-    bomf.bowling_match_factor
+    bomf.bowling_match_factor,
+    -- 1 = the player's most recent bowling innings in this format, across
+    -- all their teams and seasons; "last five spells" is a filter
+    -- (spell_recency_rank <= 5). See fact_batting.innings_recency_rank.
+    row_number() over (
+        partition by p.player_id, m.match_format
+        order by m.match_date desc, bw.match_innings_sequence desc
+    ) as spell_recency_rank,
+    -- overs is overs.balls notation (7.4 = 7 overs 4 balls); balls_bowled
+    -- is the exact count, so overs can be summed and workloads compared.
+    floor(bw.overs) * 6 + round(mod(bw.overs, 1) * 10) as balls_bowled
 from {{ ref('int_bowling_rows') }} bw
 join {{ ref('dim_match') }} m on bw.source_file_name = m.source_file_name
 join {{ ref('dim_player') }} p on bw.player_name = p.player_name

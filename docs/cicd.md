@@ -21,8 +21,9 @@ rather than the PR. Fine for a single-maintainer project; add a slim CI
 build if that changes.
 
 Evals run entirely in Snowflake (`EXECUTE_AI_EVALUATION`). The deploy job
-creates the dataset if its version is new, uploads the config, starts the
-run and exits — it doesn't wait. Scores are in Snowsight under the agent's
+runs `evals/cortex_agent/run_eval.sh --label deploy`, which rebuilds the
+cases and dataset if `eval_cases.sql` changed, uploads the config, starts
+the run and exits — it doesn't wait. Scores are in Snowsight under the agent's
 **Evaluations** tab, or via `evals/cortex_agent/run_eval.sql`. A low score
 never fails the deploy.
 

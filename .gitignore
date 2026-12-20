@@ -35,6 +35,8 @@ profiles.yml
 backend.hcl
 !backend.hcl.example
 crash.log
+*.tfplan
+terraform/**/plan.txt
 crash.*.log
 
 # launchd — personalized plist (real paths/username) stays local only
@@ -56,6 +58,9 @@ Thumbs.db
 
 # Node (in case any tooling scripts use it)
 node_modules/
+
+# Local eval notes; results live in Snowflake, decisions in PR descriptions
+evals/cortex_agent/results.md
 
 # Generated in CI by .github/scripts/write-dbt-profiles.sh
 dbt_projects_profiles.yml

@@ -1,0 +1,121 @@
+version: 2
+
+seeds:
+  - name: player_name_overrides
+    description: >
+      Splits scorecard names that belong to more than one real player.
+      Scorecards print only initial + surname, so two players can collide:
+      in the same side (Sri Lanka's two K Mendis) or on different teams
+      (O Robinson of Durham and of Sussex). Each row maps a scorecard name,
+      for one team and a range of batting positions, to a distinct
+      player_name. int_batting_rows, int_bowling_rows and int_result apply
+      it; everything downstream joins on the resolved name.
+
+
+      Evidence for a split is in the data: the same name in one innings,
+      for two teams on the same date, or for two countries. A player who
+      appears for several teams (O Robinson for Sussex and England) gets
+      the same player_name on each row. Same-team pairs are told apart by
+      batting position, which has held in every match so far. Bowling
+      figures go to whichever of the pair is in that match's XI, or to the
+      'bowler' row when both play; stumpings go to the 'keeper' row. Same-team pairs are labelled with real-world first names; the
+      rest with the team they were first seen with; that label stays with
+      the player if they move.
+
+
+      Rows cover one season (valid_from / valid_to, April to March)
+      because players change teams between seasons and nobody tracks
+      every move. When a new season's scorecards arrive, last season's rows
+      no longer apply, so tests/assert_player_name_clashes_resolved.sql
+      flags every shared name until rows for the new season are added from
+      that season's evidence (same player_name if it's clearly the same
+      player, so their record continues). This stops last season's mapping
+      silently crediting a player who has moved to the wrong namesake.
+      tests/assert_no_new_player_name_clashes.sql flags new collisions.
+    config:
+      column_types:
+        valid_from: date
+        valid_to: date
+        batting_position_min: number
+        batting_position_max: number
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          arguments:
+            combination_of_columns: [scorecard_name, team, batting_position_min, valid_from]
+    columns:
+      - name: scorecard_name
+        tests:
+          - not_null
+      - name: team
+        tests:
+          - not_null
+      - name: valid_from
+        tests:
+          - not_null
+      - name: valid_to
+        description: Last match date the row applies to — the end of the season (31 March).
+        tests:
+          - not_null
+      - name: player_name
+        tests:
+          - not_null
+      - name: role
+        description: >
+          'bowler' or 'keeper' for a same-team pair. When both play in a
+          match, that match's bowling figures (for 'bowler') or stumpings
+          (for 'keeper') go to this row. Blank otherwise.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [bowler, keeper]
+
+  - name: player_attributes
+    description: >
+      Real-world facts the scorecards don't hold: bowling type and arm,
+      batting hand, and whether a player is qualified for England. One row
+      per resolved player_name (as in dim_player, e.g. "K Mendis (Kusal)").
+      Joined onto dim_player, so selection answers can check seam/spin
+      balance and England eligibility without a web search each time.
+      Players missing from it fall back to web search. These are
+      real-world facts, not simulated ones; source and checked_on say where
+      each row came from.
+    config:
+      column_types:
+        player_name: varchar
+        bowling_type: varchar
+        bowling_arm: varchar
+        batting_hand: varchar
+        england_qualified: boolean
+        source: varchar
+        checked_on: date
+    columns:
+      - name: player_name
+        tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_player')
+                field: player_name
+              config:
+                severity: warn
+      - name: bowling_type
+        description: SEAM or SPIN; blank for a player who doesn't bowl.
+        tests:
+          - accepted_values:
+              arguments:
+                values: [SEAM, SPIN]
+      - name: bowling_arm
+        tests:
+          - accepted_values:
+              arguments:
+                values: [LEFT, RIGHT]
+      - name: batting_hand
+        tests:
+          - accepted_values:
+              arguments:
+                values: [LEFT, RIGHT]
+      - name: source
+        description: Where the row came from, e.g. "web" or "Cricket Captain".
+        tests:
+          - not_null

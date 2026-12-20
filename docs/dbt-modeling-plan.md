@@ -1,7 +1,8 @@
 # dbt Modeling Plan — Cricket Scorecard Transform
 
-Status: design agreed, staging layer not yet built. This doc reflects
-decisions made collaboratively before writing any models — update it as
+Status: built — staging, intermediate, marts and the semantic view are
+in place, and the Cortex Agent on top is live (see the README). This doc
+started as the design agreed before any models were written; update it as
 the design evolves rather than letting it drift from what's actually built.
 
 ## Source
@@ -19,12 +20,17 @@ known structural variants:
   combined, so they never bat again — confirmed in 2 of 173 real files).
   Bowling column header is `O  M  R  W  Econ` (Maidens).
 
-Competition/date line has five known format variants (discovered by
-running against all 173 real files, not assumed up front):
+Competition/date line has seven known format variants (the first five
+discovered by running against all 173 real files, not assumed up front):
 `TEST`, `ODI`, `T20` (domestic "20 Over Trophy"), `T20I` (international
 "20 Over International" — same bracketed `"{ordinal} {type} (of N)"`
 structure as TEST/ODI, easy to miss since it reads like domestic T20 at
-a glance), `FC_LEAGUE`.
+a glance), `FC_LEAGUE`, then from the Aug 2026 files `LIST_A` (domestic
+50-over "Challenge Trophy") and `HUNDRED` ("100 Ball Trophy"). Hundred
+scorecards count balls: the bowling header is `B  D  R  W  Econ` (balls,
+dots, economy per 5 balls) and totals read "(7 wkts, 100 balls)". Both are
+converted to overs.balls and economy per 6 balls in the intermediate
+layer, so the marts' overs and economy compare across formats.
 
 Other format notes:
 - Block boundaries are marked by lines of `*` characters.
@@ -69,25 +75,16 @@ changes from "one row per line" to a structured row per entity.**
   lines) — needed for the contribution-to-team-% measures below, and
   currently the only place those totals exist independent of summing
   `int_batting_rows` per innings (cheaper and avoids recomputation)
-- `int_partnerships` — one row per partnership × team-innings × match.
-  Partnership runs come from consecutive fall-of-wickets deltas (already
-  planned), but the two batters involved can also be derived deterministically:
-  simulate the innings in batting-position order — two batters open, and
-  each time a wicket falls, the dismissed batter (identified by matching
-  the dismissal to whichever of the current pair is out) is replaced by
-  the next batter in `batting_position` order. This gives named partnerships
-  ("1st wicket: Gubbins & Orr, 66") rather than just a runs figure.
-  **Confirmed risk, not just hypothetical:** `int_batting_rows` found
-  retired-hurt genuinely occurs — Sri Lanka's K Mendis is listed twice in
-  the same innings (both innings, in fact) in
-  "25 Jun 2026-WI v SL (1st TST).txt" (6 of 5544 batting rows have
-  `dismissal_type = RETIRED_HURT` overall). The strict batting-position
-  simulation described above will need explicit handling for this exact
-  case when `int_partnerships` is built — a retired batter returning
-  breaks the "next batter in order" assumption. This also means
-  `fact_batting`'s grain (see Marts section) isn't strictly one row per
-  player per team-innings — `batting_position` disambiguates the two
-  stints.
+- `int_partnerships` — one row per wicket stand × team-innings × match:
+  the runs added for each wicket, from consecutive fall-of-wickets deltas.
+  **No batter names** — see `fact_partnership` below for why.
+  Retired-hurt does occur (`dismissal_type = RETIRED_HURT`), and a
+  retired batter returning would break any "next batter in order"
+  simulation. In the data so far, each retired-hurt batter is listed once
+  with "rtrd ht" as their final status, so none returned. (Sri Lanka's
+  K Mendis appearing twice in one innings was first put down to a
+  retired-hurt return; it is two players with the same printed name — see
+  "Player identity" below.)
 - `int_fielding_dismissals` — one row per catch/stumping event, parsed out
   of `dismissal_detail` (`"c Ingram b Kellaway"` → fielder `Ingram`;
   `"st Rizwan b Khan"` → keeper `Rizwan`). Run-outs in this source format
@@ -120,7 +117,8 @@ summed across rows.
 | Column | Type | Notes |
 |---|---|---|
 | `player_id` | surrogate key | |
-| `player_name` | string | natural key — open limitation, see below |
+| `player_name` | string | natural key: the resolved name (see "Player identity") |
+| `bowling_type`, `bowling_arm`, `batting_hand`, `england_qualified` | string / boolean, nullable | real-world facts from `seeds/player_attributes`; NULL until recorded |
 
 ### `dim_match`
 
@@ -135,23 +133,65 @@ reuse benefit to normalizing it out, only an extra join for every query.
 | `match_date` | date | |
 | `home_team_id` | FK → `dim_team` | the team listed first in the source file name/header — by convention, the home team |
 | `away_team_id` | FK → `dim_team` | |
-| `competition_name` | string | e.g. "English FC League", "20 Over Trophy", "One Day International", "Test Match", "20 Over International" |
+| `competition_name` | string | e.g. "English FC League", "Challenge Trophy", "20 Over Trophy", "100 Ball Trophy", "One Day International", "Test Match", "20 Over International" |
 | `competition_variant` | string | e.g. "D1", "Mid & West", "2nd Test Match (of 2)" |
-| `match_format` | string enum | `TEST` / `ODI` / `T20` / `T20I` / `FC_LEAGUE` — extracted directly from the competition line, not just derived from innings-block count. `T20I` is a real discovery (see Source section), not part of the original 4-value design |
+| `match_format` | string enum | `TEST` / `ODI` / `T20` / `T20I` / `FC_LEAGUE` / `LIST_A` / `HUNDRED` — extracted directly from the competition line, not just derived from innings-block count. `T20I` is a real discovery (see Source section), not part of the original 4-value design |
 | `innings_per_team` | int | `1` (limited overs) or `2` (Test/FC) — kept as a simple derived flag alongside `match_format` for downstream logic that just needs the count. Note an innings-victory FC match still has `innings_per_team = 2` here (that's the format's normal rule) even though one team's actual innings count for that specific match was only 1 — this column describes the format, not the realized per-match count |
 | `winning_team_id` | FK → `dim_team`, nullable | null if drawn/no result |
-| `result_type` | string enum | `WIN` / `DRAW` / `TIE` / `NO_RESULT` — `DRAW` confirmed present in real data (9 of 173 files); `TIE`/`NO_RESULT` remain unconfirmed |
+| `result_type` | string enum | `WIN` / `DRAW` / `TIE` / `NO_RESULT` — `DRAW` confirmed present in real data (9 of 173 files); `NO_RESULT` covers "Match abandoned" (4 files by Dec 2026) |
 | `result_margin_type` | string enum, nullable | `RUNS` / `WICKETS` / `INNINGS` — `INNINGS` is a real discovery ("won by an innings and N runs", see Source section), not part of the original design |
 | `result_margin_value` | number, nullable | |
 | `man_of_the_match_id` | FK → `dim_player`, nullable | |
+| `series_id` | surrogate key, nullable | International matches only (`TEST`/`ODI`/`T20I`): same two teams, same format, no more than 30 days between consecutive matches. Derived, not parsed from `competition_variant`, because that label can be wrong — the first of three Zimbabwe v Bangladesh ODIs is labelled "Only". Null for domestic matches |
+| `series_name` | string, nullable | First match's home v away, format and month, e.g. "England v New Zealand Test series, Jun 2026" |
+| `series_match_number` | int, nullable | Position in the series |
+| `series_matches_played` | int, nullable | Matches in the series so far in the data |
+| `series_scheduled_matches` | int, nullable | Largest "(of N)" in the series, at least the matches played. Above `series_matches_played`, the data holds only part of the series — the rest may be to come or may not have produced a scorecard |
 
 ### `fact_batting`
 
-Grain: batting stint × team-innings × match — **not strictly player ×
-team-innings × match**. A retired-hurt batter who returns is listed twice
-in the same innings (confirmed in real data, see `int_batting_rows`
-above); `batting_position` is the true disambiguator, not `player_id`
-alone.
+Grain: batter × team-innings × match. Players who share a printed name are
+separate `player_id`s (see "Player identity" below).
+
+#### Player identity
+
+Scorecards print only initial + surname, and `dim_player` keys on name, so
+two real players with the same printed name would merge. The 2026 data has
+eleven such names: two in the same side (Sri Lanka's K Mendis, Bangladesh's
+S Islam, listed twice in one innings) and nine across teams, found because
+the name played for two teams on the same date or for two countries (O
+Robinson of Durham and of Sussex, C Green of Australia and of Lancashire,
+and others). `seeds/player_name_overrides.csv` maps (printed name, team,
+batting-position range, date range) to a distinct name, applied in
+`int_batting_rows`, `int_bowling_rows` and `int_result`:
+
+- Same-team pairs split by batting position (Kusal Mendis at 3, Kamindu at
+  4–5) and are labelled with first names. Bowling figures go to the pair's
+  `bowler` row and stumpings to its `keeper` row, since neither has a
+  batting position.
+- Cross-team pairs are labelled with the team they were first seen with,
+  e.g. `O Robinson (Durham)`, and keep that label if they move. A player
+  can map from several teams (`O Robinson (Sussex)` also plays for
+  England).
+- Rows cover one season (`valid_from` / `valid_to`, April to March).
+  Players change teams between seasons and nobody tracks every move, so
+  rather than carrying last season's mapping forward (and silently
+  crediting a player who moved to the wrong namesake), every shared name
+  goes unresolved when a new season starts until rows are added from that
+  season's evidence. Use the same label when it's clearly the same player,
+  so their record continues; uniquely named players keep one record across
+  seasons regardless.
+- What can't be resolved stays NULL rather than guessed: a catch credited
+  by surname when both namesakes played, and a man-of-the-match award
+  when both played in the same match.
+
+`models/maintenance/player_name_clashes_todo` lists what needs a seed row:
+`NEW_CLASH` (a name for two teams on one date, or for two countries) and
+`UNRESOLVED` (a seeded name on a team or date no row covers). Two
+warn-level tests, `assert_no_new_player_name_clashes` and
+`assert_player_name_clashes_resolved`, read it, so every build reports the
+backlog. The procedure is in the README ("Keeping reference data up to
+date").
 
 | Column | Type | Role | Notes |
 |---|---|---|---|
@@ -161,7 +201,8 @@ alone.
 | `opposition_team_id` | FK → `dim_team` | dimension | denormalized convenience |
 | `team_innings_number` | int (1 or 2) | dimension | which innings **for that team** |
 | `match_innings_sequence` | int (1–4) | dimension | overall chronological order of the innings **within the match** — team A's 1st = 1, team B's 1st = 2, team A's 2nd = 3, team B's 2nd = 4. Distinct from `team_innings_number`; useful for follow-on/declaration-order analysis that per-team numbering alone can't answer |
-| `batting_position` | int | dimension | order in the lineup |
+| `batting_position` | int (1–11) | dimension | order in the scorecard listing for that innings; did-not-bat rows keep their listed position |
+| `batting_order_role` | string enum | dimension | `OPENER` (1–2) / `TOP_ORDER` (3) / `MIDDLE_ORDER` (4–6) / `LOWER_ORDER` (7–11). Middle order stops at 6 to match the batting Match Factor's top-six peer group |
 | `dismissal_type` | string enum | dimension | `CAUGHT` / `BOWLED` / `LBW` / `RUN_OUT` / `STUMPED` / `NOT_OUT` / `DID_NOT_BAT` / `RETIRED_HURT` — same vocabulary as `fact_fielding.dismissal_type` for the overlapping values, since a caught dismissal is the same event in both places. `RETIRED_HURT` is a real discovery (see Source section) |
 | `dismissal_detail` | string, nullable | dimension | raw dismissal text (bowler/fielder) |
 | `did_not_bat` | boolean | dimension | |
@@ -171,7 +212,7 @@ alone.
 | `sixes` | number | measure — **summable** | |
 | `strike_rate` | number | measure — **non-additive** | `runs / balls_faced × 100`; must be recomputed from summed runs/balls at query time, never summed/averaged directly across rows |
 | `pct_of_team_innings_runs` | number | measure — **non-additive** | `runs / int_innings_totals.total_runs` for that team-innings; recompute at query time from summed components, don't average the column |
-| `batting_match_factor` | number, nullable | measure — **avg or sum over a period** (see Match Factor section) | |
+| `batting_match_factor` | number, nullable | measure — **per match only**; over a period use the pooled metric (see Match Factor section) | |
 
 ### `fact_bowling`
 
@@ -192,7 +233,7 @@ Grain: bowler × team-innings × match.
 | `wickets` | number | measure — **summable** | |
 | `economy` | number | measure — **non-additive** | `runs_conceded / overs_as_decimal`; recompute from summed components, don't average the column directly |
 | `pct_of_team_innings_wickets` | number | measure — **non-additive** | `wickets / int_innings_totals.wickets_lost` for the opposition's innings; recompute at query time, don't average the column |
-| `bowling_match_factor` | number, nullable | measure — **avg or sum over a period** | NULL for wicketless matches, see Match Factor section |
+| `bowling_match_factor` | number, nullable | measure — **per match only**; over a period use the pooled metric | blended own average; NULL for wicketless matches, see Match Factor section |
 
 ### `fact_fow`
 
@@ -207,33 +248,39 @@ Grain: wicket × team-innings × match.
 | `wicket_number` | int (1–10) | dimension |
 | `cumulative_score` | number | measure — non-additive across wickets (it's already cumulative); useful for partnership derivation |
 
-### `fact_partnership` — implemented
+### `fact_partnership` — implemented (wicket stands)
 
-Grain: partnership × team-innings × match. Built from `int_partnerships`
-(see intermediate layer) — named partnerships, not just a runs figure.
+Grain: wicket stand × team-innings × match — the runs added for each
+wicket, plus the stand after the final wicket when there is one. Reported
+by wicket ("the second-wicket stand of 155"), **without batter names**.
 
-**The pairing turned out not to need a simulation at all.** Working
-through the induction: batters always enter in position order, and under
-the standard scorecard-analysis assumption of non-decreasing dismissal
-order (the same assumption every text-scorecard partnership tool relies
-on, ball-by-ball or not), the higher-positioned member of any pair always
-survives to partner the next arrival — so the Nth partnership is always
-just the pair at `batting_position` N and N+1. A plain self-join.
-Validated against the Ham v Glm match: all 10 `partnership_runs` values
-match the raw fall-of-wickets deltas exactly.
+**Why no names.** The scorecard lists each batter's runs and the score at
+each wicket, but not who was out at each wicket, so the pair in a stand has
+to be inferred. The first version assumed the lower batting position is
+always out first, making the Nth stand positions N and N+1. That's wrong
+whenever the higher position goes first: in the 16 Jul 2026 ODI, Jaiswal
+(No. 2) was out for 13 at 42, so the 155 second-wicket stand was Gill and
+Kohli — the model said Jaiswal and Kohli, which can't be (13 + 100 + 5
+extras = 118). Searching every dismissal order consistent with the
+scorecard (each batter's runs fit the score while they were in; each stand
+is covered by its two batters plus extras; the not-out batters are the ones
+left) showed the old pairing was certainly wrong for at least 1,295 of
+5,382 stands, and that about 38% of stands could have been more than one
+pair — the scorecard simply doesn't settle it. Rather than guess, stands
+are reported by wicket only, and the agent is told never to name the
+batters in a stand.
 
-One real bug caught during validation: `how_ended` initially always used
-the lower-position batter's dismissal, which is wrong at the tail of an
-all-out innings — confirmed real case: position 10 not out, position 11
-dismissed (the reverse of the general pattern). Fixed to check whichever
-of the pair actually has a real dismissal.
+**The last stand.** After the final wicket there's a stand if two batters
+finished not out (`is_unbroken` — declaration, target reached, overs up) or
+if runs were added before a batter retired hurt with nobody left (the
+9-wicket innings in the 3 Jul 2026 WI v SL Test and 19 Jun 2026 Ssx v
+Ham). Detected from not-outs, not batting positions or names: two
+different batters can share a scorecard name (both of Sri Lanka's "K
+Mendis" in the 25 Jun 2026 Test — two players, not a retired-hurt return).
 
-**Known limitation, not fixed:** the retired-hurt match
-("25 Jun 2026-WI v SL (1st TST).txt") produces one nonsensical
-self-partnership row (a player "partnering" themselves) since the
-position-based pairing assumes each position is occupied by one player,
-once. Accepted given the 1-in-173 rarity, not silently hidden — flagged
-in code comments and schema tests.
+Every innings' stands sum to its total
+(`assert_wicket_stands_sum_to_innings_total`), checked across all 632
+innings.
 
 | Column | Type | Role | Notes |
 |---|---|---|---|
@@ -241,10 +288,9 @@ in code comments and schema tests.
 | `team_id` | FK → `dim_team` | dimension | |
 | `team_innings_number` | int (1 or 2) | dimension | |
 | `match_innings_sequence` | int (1–4) | dimension | |
-| `partnership_number` | int (1–10) | dimension | 1 = opening partnership |
-| `batter_1_id` / `batter_2_id` | FK → `dim_player` | dimension | the two batters at the crease for this partnership |
-| `how_ended` | string enum, nullable | dimension | dismissal type that ended it; null if the innings ended with this partnership unbroken (all out never reached — e.g. declaration, chase completed, overs ran out) |
-| `partnership_runs` | number | measure — **summable** | `cumulative_score` at wicket *n* − at wicket *n-1* (or team total, for an unbroken final partnership) |
+| `partnership_number` | int (1–10) | dimension | the wicket the stand was for; 1 = opening stand |
+| `is_unbroken` | boolean | dimension | still going when the innings closed (two batters not out) |
+| `partnership_runs` | number | measure — **summable** | `cumulative_score` at wicket *n* − at wicket *n-1*; for the last stand, the total − the last wicket's score |
 
 ### `fact_fielding` — implemented
 
@@ -312,6 +358,26 @@ hit the threshold. Raw sums (`total_wickets`, `total_runs_conceded`) stay
 `LEFT JOIN` miss) — "never bowled" stays distinguishable from "bowled and
 took nothing".
 
+Selection columns: `batting_position` / `batting_order_role` (first-innings
+slot), `total_balls_bowled`, `team_match_recency_rank` (1 = the team's
+latest match in the format, so rank 1 is its last XI),
+`player_match_recency_rank`, and `is_likely_keeper` (the player in the XI
+with the most stumpings that season — the scorecards don't mark the
+keeper). `form_weight` and the `mf_*_w` columns feed the form Match Factor
+(see "Advanced metrics: Match Factor").
+
+### `fact_player_format_profile` — implemented
+
+Grain: player × season × match format. Usual batting position and role,
+how often and how much they bowl (`pct_of_team_balls_when_bowled`), matches
+as likely keeper, and a derived `primary_role`: WICKETKEEPER (likely keeper
+in half their matches), ALL_ROUNDER (regular bowler batting in the top
+seven), BOWLER (regular bowler batting 8–11, or anyone usually at 9–11),
+BATTER. A regular bowler bowled in half their matches and took at least 8%
+of the side's balls when they did; checked against England's Test side and
+Hampshire's T20 side (Patterson-White, a fifth Test bowler, sits near 10%;
+part-timers around 5–6%).
+
 ### `fact_team_match_summary` — implemented
 
 Grain: one row per team per match (346 rows = 173 × 2, confirmed exactly).
@@ -370,30 +436,76 @@ the semantic layer (see below), not by pre-baking a rollup grain into the mart.
 - Player excluded from the peer-group denominator to avoid circularity.
 - Edge case: player not out in every innings they played (zero dismissals)
   → use total runs as the batting-average stand-in for that match.
+- Edge case: peer pool has no dismissals, or no runs (every other top-6
+  batter out for a duck) → **NULL**; the peer average is the divisor.
 
 **Bowling Match Factor** (per player, per match):
 ```
-  (sum of other bowlers' runs conceded in this match, excluding the player
-     ÷ sum of their wickets, excluding the player)
+  peer average = other bowlers' runs conceded in this match, excluding the player
+                 ÷ their wickets, excluding the player
+
+  (peer average)
   ÷
-  (player's runs conceded in this match ÷ player's wickets in this match)
+  ((player's runs conceded + peer average) ÷ (player's wickets + 1))
 ```
 - Higher = better for both metrics (ratio orientation is inverted between
   batting and bowling specifically so "higher is better" holds for both).
+- **Why the blend:** the player's own average gets one extra wicket at the
+  peer average. The original unblended ratio (peer average ÷ own average)
+  divided by zero on a wickets-for-no-runs spell (J Fuller, 1-0-0-3) and
+  turned one cheap wicket into an outlier (J Smith, 1 wicket for 3 runs,
+  factor 13.4). With the blend, Fuller's 3-0 rates 4.0 — the best spell in
+  the 2026 season — and a single cheap wicket lands near 2. Across all
+  bowling performances the median barely moves (1.10 → 1.07) while the 95th
+  percentile falls from 3.82 to 2.26. The factor can't exceed own
+  wickets + 1. Flooring the runs (e.g. 0.1) was rejected: it fixes only the
+  zero-run case and makes Fuller ~400.
 - Edge case: player took zero wickets in the match → **NULL** the factor
-  for that match (undefined, not zero) — this also means it's correctly
-  excluded when later averaged/summed, rather than dragging the rollup
-  down with an artificial zero.
+  for that match (undefined, not zero). Also NULL if the peer pool took no
+  wickets or conceded no runs.
 - Discipline segmentation (pace vs. spin peer groups) — **deferred for v1**.
   Not present in source data; would need a maintained seed CSV mapping
   player → bowling style. Revisit if the undifferentiated peer group proves
   too noisy.
 
-**Where this lives:** computed once at match grain in the marts layer,
-then exposed as a base measure in the Snowflake Semantic View so Cortex
-Analyst (or any BI consumer) can aggregate it over whatever period a
-question implies — season, competition, career — without that grain
-being fixed in the mart itself.
+**Over a period: pooled, not averaged.** Averaging the per-match factors
+lets a one-over cameo count as much as a full workload. Instead,
+`fact_player_match_summary` carries each match's ingredients (`mf_bat_*`:
+own/peer runs and dismissals; `mf_bowl_*`: own/peer runs conceded and
+wickets — the peer group still excludes the player, at match grain), and
+the semantic view pools them over whatever slice a question implies
+(season, competition, format, opposition, career):
+```
+  pooled bowling = P ÷ ((Σ own runs conceded + P) ÷ (Σ own wickets + 1)),
+                   P = Σ peer runs conceded ÷ Σ peer wickets
+  pooled batting = ((Σ own runs + Q) ÷ (Σ own dismissals + 1)) ÷ Q,
+                   Q = Σ peer runs ÷ Σ peer dismissals
+```
+The same +1 blend means a one-match period reproduces the per-match bowling
+factor and a period of a wicket or two stays finite; over a season its
+effect fades. Pooled bowling is NULL with no wickets in the period, and it
+counts wicketless matches (their runs conceded), which a per-match average
+silently dropped. Metrics: `pooled_batting_match_factor`,
+`pooled_bowling_match_factor`, and `all_rounder_composite` (their sum).
+`STDDEV` of the per-match factors stays as the consistency measure.
+
+The per-match batting factor still uses the original stand-in for
+never-dismissed players; whether to move it onto the same blend is open
+(see Open items).
+
+### Form Match Factor
+
+The season figure can hide a player who has fallen away or come on
+strongly, and the last five innings are too few to pick on. The form
+Match Factor sits between them: the same pooled formula and +1 blend as
+the season figure, over ingredients weighted by recency —
+`form_weight = 0.5 ^ ((player_match_recency_rank - 1) / form_half_life_matches)`,
+so with the default half-life of 5 matches the latest match counts 1, five
+back 0.5 and ten back 0.25. It counts back within one format and carries
+across seasons, so it isn't reset each April. `form_half_life_matches` is a
+dbt var: lower leans on recent matches, higher towards the long run. The
+selector skill shows form beside the season figure and reads the gap
+between them (rising, dipping) rather than either alone.
 
 ## Conventions
 
@@ -429,15 +541,23 @@ approach trustworthy rather than "looks right on three sample files":
 
 ## Open items / known limitations
 
-- `dim_player` natural key is player name alone (e.g. "N Gubbins") — no
-  guarantee of uniqueness across teams/countries if two different real
-  players ever share an abbreviated name. Flagged, not yet solved.
+- `dim_player` natural key is the resolved player name. Known shared names
+  are split by `seeds/player_name_overrides.csv` (see "Player identity"),
+  one season at a time; new ones are flagged by tests but need a seed row
+  added by hand.
+- `seeds/player_attributes.csv` (bowling type, batting hand, England
+  qualification) starts empty and is filled by hand; game-generated youth
+  players can only be filled from the game itself.
 - Bowling Match Factor's pace/spin discipline split is deferred (see above).
 - Season/competition rollup grain for Match Factor (and other rolling
   aggregates) is intentionally left to the semantic layer, not fixed here.
-- `int_partnerships`' batting-order simulation will need explicit
-  retired-hurt handling — confirmed to occur (1 of 173 files), not just a
-  hypothetical risk (see above). Not yet built.
+  Match Factor is pooled there from per-match ingredients (see above).
+- Per-match batting Match Factor: decide whether to replace the
+  never-dismissed stand-in (total runs) with the same +1 blend as bowling.
+  Nothing breaks today; it would align the per-match and pooled values.
+- `dim_player` name collisions are real, not hypothetical: Sri Lanka's
+  Kusal and Kamindu Mendis are both "K Mendis" on the scorecards (25 Jun
+  2026 Test), so their figures are merged into one player. Not yet solved.
 
 ## Build order (this doc's scope)
 
@@ -533,7 +653,8 @@ the first pass and since corrected:
 
 Nine seeded (batting average, wickets/economy, match result + MOTM,
 batting and bowling Match Factor, partnerships, fielding, all-rounders,
-team match totals). Each was validated by running its physical-table
+team match totals), plus a tenth since for series results by
+`series_name`. Each was validated by running its physical-table
 equivalent against the dev marts (full 173-match season, so career totals
 differ from the single-match Ham v Glm figures above — e.g. N Gubbins
 852 runs / 22 dismissals / 38.73). Two fixes surfaced along the way:
@@ -541,6 +662,9 @@ partnerships needed `team_innings_number` exposed as a dimension (a
 first-class match has two partnership #1s per team), and the all-rounder
 ranking needed a minimum-sample filter (`HAVING COUNT(*) >= 5`) — without
 it the top spots were single-match outliers (bowling Match Factor 13+).
+The all-rounder query has since moved to pooled Match Factor (see Advanced
+metrics: Match Factor), which removes those outliers at source; the
+five-match minimum stays as a sample-size rule.
 More should be added as real usage surfaces the question shapes people
 actually ask.
 
@@ -550,7 +674,7 @@ statements like `DESCRIBE SEMANTIC VIEW`. `dbt run-operation run_sql
 --args '{sql: "..."}'` is the workaround, worth knowing about for any
 future non-`SELECT` diagnostic query.
 
-## Cortex Agent (separate from the semantic view — not yet built)
+## Cortex Agent (separate from the semantic view)
 
 The agent is a distinct Snowflake object from the semantic view:
 `CREATE AGENT` bundles a model choice, tool references (including the
@@ -558,17 +682,17 @@ semantic view), orchestration instructions, and sample questions into one
 schema-level object that Snowsight/the REST API actually talks to.
 
 **This one *does* belong in Terraform**, unlike the semantic view itself
-— confirmed via `snowflake_cortex_agent`, a real resource in the
-`snowflakedb/snowflake` Terraform provider (currently a **preview**
-feature, needs `preview_features_enabled = true` set on the provider).
-The reasoning that kept the semantic view out of Terraform doesn't apply
-here: the agent doesn't need to know mart column structure, it just
-references the semantic view by name — a loose, infrastructure-shaped
-coupling, not a data-modeling one. Its `specification` argument is an
-opaque YAML blob (model, tools, tool_resources, instructions, sample
-questions) that Terraform passes through rather than typing individual
-fields for.
+— via `snowflake_cortex_agent` in the `snowflakedb/snowflake` provider (a
+**preview** feature, enabled in `providers.tf`). The reasoning that kept
+the semantic view out of Terraform doesn't apply here: the agent doesn't
+need to know mart column structure, it just references the semantic view
+by name — a loose, infrastructure-shaped coupling, not a data-modeling
+one. Its `specification` is a YAML blob, rendered from
+`terraform/envs/prod/agent_spec.yaml.tftpl`.
 
-Not yet built — needs design input (model choice, agent persona/
-instructions, which sample questions to surface) before writing the
-Terraform resource.
+Built: `CRICKET_SCORECARDS_ANALYST`, with Cortex Analyst over this
+semantic view, web search for real-world context, code execution for
+dashboards, and skills from `agent_skills/`. Its instructions lean on this
+doc's definitions — totals across all of a player's teams, pooled Match
+Factor for periods, minimum samples. The README covers the agent and its
+evals; `evals/cortex_agent/` holds the cases.
