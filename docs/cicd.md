@@ -201,35 +201,30 @@ run in an environment, so it cannot read environment values. The job cannot
 use an environment, because the AWS plan role trusts only `pull_request`
 runs.
 
+### Why some values are secrets
+
+The repository is public. All persons can read the workflow logs. A
+workflow log shows the values of variables, but GitHub masks secrets as
+`***`. Thus, a value that identifies the account or the maintainer must be
+a secret.
+
+CAUTION: Do not make a short or common value a secret. GitHub masks each
+occurrence of the text in the logs. For example, a secret `CORE` also masks
+part of `SCORECARD_LINES`. The logs then become difficult to read.
+
 ### Variables
 
-The variables are not secret. They replace `terraform.tfvars`, which is not
-in the repository.
+The variables are not secret. They contain only generic values.
 
 | Name | Value |
 |---|---|
 | `AWS_REGION` | The AWS region, for example `eu-west-2` |
-| `AWS_PLAN_ROLE_ARN` | `terraform output gha_terraform_plan_role_arn` |
-| `AWS_APPLY_ROLE_ARN` | `terraform output gha_terraform_apply_role_arn` |
-| `TF_STATE_BUCKET` | The `bucket` value in `backend.hcl` |
-| `TF_STATE_KEY` | The `key` value in `backend.hcl` |
-| `LANDING_BUCKET_NAME` | From `terraform.tfvars` |
 | `SNOWFLAKE_ORGANIZATION_NAME` | From `terraform.tfvars` |
 | `SNOWFLAKE_ACCOUNT_NAME` | From `terraform.tfvars` |
-| `SNOWFLAKE_USER` | Your Snowflake user (`snowflake_user` in `terraform.tfvars`) |
 | `SNOWFLAKE_ROLE` | From `terraform.tfvars` |
 | `SNOWFLAKE_WAREHOUSE` | From `terraform.tfvars` |
-| `SNOWFLAKE_DATABASE` | From `terraform.tfvars` |
 | `SNOWFLAKE_SEMANTIC_SCHEMA` | The dbt schema, for example `CRICKET_SCORECARDS` |
-| `SNOWFLAKE_STORAGE_AWS_IAM_USER_ARN` | The second-pass value in `terraform.tfvars` |
-| `SNOWFLAKE_STORAGE_AWS_EXTERNAL_ID` | The second-pass value in `terraform.tfvars` |
 | `SNOWFLAKE_LOAD_TASK_STARTED` | `true` if the daily load must run. If you do not set it, the value is `false`. |
-
-You can set `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_ROLE_ARN` only after the
-local apply. The apply makes the roles.
-
-CAUTION: If you change a value in your local `terraform.tfvars`, change the
-GitHub variable too. If you do not, the next CI apply reverses your change.
 
 ### Secrets
 
@@ -237,8 +232,27 @@ GitHub variable too. If you do not, the next CI apply reverses your change.
 |---|---|
 | `SNOWFLAKE_PRIVATE_KEY` | The contents of the CI private key file (`.p8`) |
 | `SNOWFLAKE_PRIVATE_KEY_PASSPHRASE` | The passphrase of that key |
+| `SNOWFLAKE_USER` | Your Snowflake user (`snowflake_user` in `terraform.tfvars`) |
+| `SNOWFLAKE_DATABASE` | From `terraform.tfvars` |
+| `AWS_PLAN_ROLE_ARN` | `terraform output gha_terraform_plan_role_arn` |
+| `AWS_APPLY_ROLE_ARN` | `terraform output gha_terraform_apply_role_arn` |
+| `TF_STATE_BUCKET` | The `bucket` value in `backend.hcl` |
+| `TF_STATE_KEY` | The `key` value in `backend.hcl` |
+| `LANDING_BUCKET_NAME` | From `terraform.tfvars` |
+| `SNOWFLAKE_STORAGE_AWS_IAM_USER_ARN` | The second-pass value in `terraform.tfvars` |
+| `SNOWFLAKE_STORAGE_AWS_EXTERNAL_ID` | The second-pass value in `terraform.tfvars` |
 
-AWS does not need a secret. GitHub uses OIDC to log in to AWS.
+You can set `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_ROLE_ARN` only after the
+local apply. The apply makes the roles.
+
+AWS does not need a credential secret. GitHub uses OIDC to log in to AWS.
+
+CAUTION: If you change a value in your local `terraform.tfvars`, change the
+GitHub variable or secret too. If you do not, the next CI apply reverses
+your change.
+
+NOTE: You cannot read a secret after you set it. To change a secret, set it
+again.
 
 ### Commands
 
@@ -248,22 +262,23 @@ repository root.
 ```sh
 gh secret set SNOWFLAKE_PRIVATE_KEY < path/to/ci_key.p8
 gh secret set SNOWFLAKE_PRIVATE_KEY_PASSPHRASE   # prompts for the value
+gh secret set TF_STATE_BUCKET --body <bucket>
+# ...one command for each secret in the table
 
 gh variable set AWS_REGION --body <region>
-gh variable set TF_STATE_BUCKET --body <bucket>
-gh variable set TF_STATE_KEY --body <key>
 # ...one command for each variable in the table
 
 # After the local apply:
-gh variable set AWS_PLAN_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod output -raw gha_terraform_plan_role_arn)"
-gh variable set AWS_APPLY_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod output -raw gha_terraform_apply_role_arn)"
+gh secret set AWS_PLAN_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod output -raw gha_terraform_plan_role_arn)"
+gh secret set AWS_APPLY_ROLE_ARN --body "$(terraform -chdir=terraform/envs/prod output -raw gha_terraform_apply_role_arn)"
 ```
 
 ## Troubleshooting
 
 | Symptom | Cause | Action |
 |---|---|---|
-| In the job log, all `TF_VAR_*` values are empty. | The variables are on the `prod` environment, or are not set. | Set them at the repository level. |
+| In the job log, all `TF_VAR_*` values are empty. | The variables and secrets are on the `prod` environment, or are not set. | Set them at the repository level. |
+| `Input required and not supplied: aws-region` | The `AWS_REGION` variable is not set. Secrets and variables are on different tabs. | Set the variable on the **Variables** tab. |
 | The plan job cannot log in to AWS. | The local apply did not run, so the plan role does not exist. Or `AWS_PLAN_ROLE_ARN` is not set. | Do the local apply. Then set `AWS_PLAN_ROLE_ARN`. |
 | The apply job cannot log in to AWS. | The job is not in an environment with the name `prod`. | Make sure that the environment name is `prod`. |
 | The dbt deployment fails with an error about the dbt version. | Snowflake does not support the version in `deploy.sh`. | Set `DBT_VERSION` to a supported version. Snowflake's documentation lists them. |
@@ -276,6 +291,9 @@ gh variable set AWS_APPLY_ROLE_ARN --body "$(terraform -chdir=terraform/envs/pro
   repository. Local dbt uses your own `profiles.yml`.
 - **Local profile.** `deploy.sh` uploads a clean copy of the project. Your
   local `profiles.yml` stays on your computer.
+- **Plan summary.** The PR check shows only the plan counts in the job
+  summary. The job summary is public. The full plan is in the job log,
+  where GitHub masks the secrets.
 - **Terraform setup action.** `.github/actions/terraform-setup` cannot read
   the `vars` context. The workflows give the region, the state bucket and
   the state key to the action as inputs.
