@@ -1,0 +1,51 @@
+name: Terraform setup
+description: >
+  Assume an AWS role via OIDC, write the Snowflake key for the provider,
+  and run terraform init against the S3 backend. Expects the TF_VAR_* and
+  SNOWFLAKE_PRIVATE_KEY env vars set by the calling workflow.
+
+# Composite actions can't read the vars context, so the workflow passes
+# repository variables in as inputs.
+inputs:
+  aws-role-arn:
+    description: IAM role to assume (plan or apply role from ci.tf)
+    required: true
+  aws-region:
+    description: AWS region (vars.AWS_REGION)
+    required: true
+  state-bucket:
+    description: Terraform state bucket (vars.TF_STATE_BUCKET)
+    required: true
+  state-key:
+    description: Terraform state key (vars.TF_STATE_KEY)
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: aws-actions/configure-aws-credentials@v4
+      with:
+        role-to-assume: ${{ inputs.aws-role-arn }}
+        aws-region: ${{ inputs.aws-region }}
+
+    - uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: 1.14.7
+        terraform_wrapper: false
+
+    # The provider reads the key from a file (var.snowflake_private_key_path).
+    - name: Write Snowflake key
+      shell: bash
+      run: |
+        umask 077
+        printf '%s\n' "$SNOWFLAKE_PRIVATE_KEY" > "$RUNNER_TEMP/snowflake_key.p8"
+        echo "TF_VAR_snowflake_private_key_path=$RUNNER_TEMP/snowflake_key.p8" >> "$GITHUB_ENV"
+
+    - name: terraform init
+      shell: bash
+      working-directory: terraform/envs/prod
+      run: |
+        terraform init -input=false \
+          -backend-config="bucket=${{ inputs.state-bucket }}" \
+          -backend-config="key=${{ inputs.state-key }}" \
+          -backend-config="region=${{ inputs.aws-region }}"

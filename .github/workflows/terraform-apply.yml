@@ -1,0 +1,60 @@
+name: Terraform apply
+
+# Manual only (Actions → Terraform apply → Run workflow): infra changes
+# rarely, and an apply should be a deliberate act. Plans run on every PR
+# (pr-checks.yml); read the plan there before running this. Bound to the
+# `prod` environment, so its required reviewers approve each run.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # AWS OIDC
+
+concurrency:
+  group: terraform-apply
+  cancel-in-progress: false
+
+# Mirror terraform.tfvars, which is gitignored. Any setting changed in a
+# local tfvars must be mirrored here too, or the next CI apply reverts it.
+env:
+  TF_IN_AUTOMATION: "true"
+  TF_VAR_aws_region: ${{ vars.AWS_REGION }}
+  TF_VAR_landing_bucket_name: ${{ secrets.LANDING_BUCKET_NAME }}
+  TF_VAR_snowflake_organization_name: ${{ vars.SNOWFLAKE_ORGANIZATION_NAME }}
+  TF_VAR_snowflake_account_name: ${{ vars.SNOWFLAKE_ACCOUNT_NAME }}
+  TF_VAR_snowflake_user: ${{ secrets.SNOWFLAKE_USER }}
+  TF_VAR_snowflake_role: ${{ vars.SNOWFLAKE_ROLE }}
+  TF_VAR_snowflake_private_passphrase: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+  TF_VAR_snowflake_database_name: ${{ secrets.SNOWFLAKE_DATABASE }}
+  TF_VAR_snowflake_warehouse_name: ${{ vars.SNOWFLAKE_WAREHOUSE }}
+  TF_VAR_snowflake_semantic_schema: ${{ vars.SNOWFLAKE_SEMANTIC_SCHEMA }}
+  TF_VAR_snowflake_storage_aws_iam_user_arn: ${{ secrets.SNOWFLAKE_STORAGE_AWS_IAM_USER_ARN }}
+  TF_VAR_snowflake_storage_aws_external_id: ${{ secrets.SNOWFLAKE_STORAGE_AWS_EXTERNAL_ID }}
+  TF_VAR_snowflake_load_task_started: ${{ vars.SNOWFLAKE_LOAD_TASK_STARTED || 'false' }}
+  TF_VAR_tf_state_bucket_name: ${{ secrets.TF_STATE_BUCKET }}
+  SNOWFLAKE_PRIVATE_KEY: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+
+jobs:
+  terraform-apply:
+    name: Terraform apply
+    runs-on: ubuntu-latest
+    environment: prod # OIDC trust is bound to this; add required reviewers here
+    defaults:
+      run:
+        working-directory: terraform/envs/prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/terraform-setup
+        with:
+          aws-role-arn: ${{ secrets.AWS_APPLY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          state-bucket: ${{ secrets.TF_STATE_BUCKET }}
+          state-key: ${{ secrets.TF_STATE_KEY }}
+
+      - name: terraform plan
+        run: terraform plan -input=false -no-color -lock-timeout=5m -out=tfplan
+
+      - name: terraform apply
+        run: terraform apply -input=false -no-color -lock-timeout=5m tfplan

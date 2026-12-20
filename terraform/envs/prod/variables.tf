@@ -91,8 +91,61 @@ variable "tags" {
   }
 }
 
+# --- CI/CD (see ci.tf) ----------------------------------------------------------
+
+variable "github_oidc_subject_prefix" {
+  description = <<-EOT
+    Start of the subject (sub) claim in this repository's GitHub OIDC
+    tokens. The repository uses GitHub's immutable subject format, which
+    includes the numeric owner and repository IDs, so a renamed or
+    recreated repository with the same name cannot use these roles. To
+    read the current value:
+      gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+  EOT
+  type        = string
+  default     = "repo:edxhayter@141323501/cc_stats_pipeline@1339380058"
+}
+
+variable "create_github_oidc_provider" {
+  description = "Create the GitHub OIDC provider in this AWS account. Set false if one already exists (it's one per account)."
+  type        = bool
+  default     = true
+}
+
+variable "tf_state_bucket_name" {
+  description = "S3 bucket holding Terraform state (same value as backend.hcl `bucket`)"
+  type        = string
+}
+
+variable "tf_state_key_prefix" {
+  description = "Key prefix of this project's state within the state bucket"
+  type        = string
+  default     = "cricket-scorecards/"
+}
+
 variable "snowflake_load_task_started" {
   description = "Run the scorecard load task on its daily schedule. Off while loads are triggered by hand (EXECUTE TASK)."
   type        = bool
   default     = false
+}
+
+variable "snowflake_dbt_project_name" {
+  description = <<-EOT
+    Name of the DBT PROJECT object the dbt task runs, in
+    snowflake_semantic_schema. Created and updated by
+    scripts/dbt-deploy/deploy.sh (the deploy workflow, or by hand), not by
+    Terraform, so a dbt change ships without touching infra.
+  EOT
+  type        = string
+  default     = "CC_SCORECARD_TRANSFORM"
+}
+
+variable "snowflake_dbt_task_started" {
+  description = <<-EOT
+    Resume the dbt task. It only runs after the load task finishes, so with
+    the load task suspended it runs whenever the load is triggered by hand
+    (EXECUTE TASK runs the whole graph). Set false to load without building.
+  EOT
+  type        = bool
+  default     = true
 }

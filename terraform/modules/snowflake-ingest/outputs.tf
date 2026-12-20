@@ -35,3 +35,8 @@ output "stage_fqn" {
 output "load_task_name" {
   value = snowflake_task.load_scorecards.name
 }
+
+output "load_task_fqn" {
+  description = "Fully qualified name of the load task, for chaining tasks AFTER it (they must live in the same schema)"
+  value       = snowflake_task.load_scorecards.fully_qualified_name
+}

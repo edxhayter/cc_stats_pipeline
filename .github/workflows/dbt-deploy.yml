@@ -1,0 +1,54 @@
+name: dbt deploy
+
+# On merge to main, when the dbt project (or how it's deployed) changed:
+# deploy a new version of the DBT PROJECT and build it, so the change is
+# live straight away. The dbt task (terraform/envs/prod/dbt_task.tf) then
+# builds that version after every scorecard load.
+#
+# Infra is applied separately and by hand (terraform-apply.yml): if a PR
+# needs new infra, run that before merging.
+on:
+  push:
+    branches: [main]
+    paths:
+      - dbt/cc_scorecard_transform/**
+      - scripts/dbt-deploy/**
+      - .github/scripts/write-dbt-profiles.sh
+      - .github/workflows/dbt-deploy.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dbt-deploy
+  cancel-in-progress: false
+
+jobs:
+  dbt-deploy:
+    name: dbt deploy + build
+    runs-on: ubuntu-latest
+    environment: prod
+    env:
+      SNOWFLAKE_AUTHENTICATOR: SNOWFLAKE_JWT
+      SNOWFLAKE_ACCOUNT: ${{ vars.SNOWFLAKE_ORGANIZATION_NAME }}-${{ vars.SNOWFLAKE_ACCOUNT_NAME }}
+      SNOWFLAKE_USER: ${{ secrets.SNOWFLAKE_USER }}
+      SNOWFLAKE_ROLE: ${{ vars.SNOWFLAKE_ROLE }}
+      SNOWFLAKE_WAREHOUSE: ${{ vars.SNOWFLAKE_WAREHOUSE }}
+      SNOWFLAKE_DATABASE: ${{ secrets.SNOWFLAKE_DATABASE }}
+      SNOWFLAKE_SCHEMA: ${{ vars.SNOWFLAKE_SEMANTIC_SCHEMA }}
+      SNOWFLAKE_PRIVATE_KEY_RAW: ${{ secrets.SNOWFLAKE_PRIVATE_KEY }}
+      PRIVATE_KEY_PASSPHRASE: ${{ secrets.SNOWFLAKE_PRIVATE_KEY_PASSPHRASE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: snowflakedb/snowflake-actions@v3
+        with:
+          cli-version: "3.32"
+
+      # Same script as a manual deploy.
+      - name: Deploy dbt project object
+        run: scripts/dbt-deploy/deploy.sh -- -x
+
+      - name: dbt build
+        run: snow dbt execute -x CC_SCORECARD_TRANSFORM build --target prod

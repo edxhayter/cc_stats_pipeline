@@ -61,3 +61,6 @@ node_modules/
 
 # Local eval notes; results live in Snowflake, decisions in PR descriptions
 evals/cortex_agent/results.md
+
+# Generated in CI by .github/scripts/write-dbt-profiles.sh
+dbt_projects_profiles.yml
