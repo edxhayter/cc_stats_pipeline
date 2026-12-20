@@ -44,7 +44,7 @@ jobs:
 
       - uses: snowflakedb/snowflake-actions@v3
         with:
-          cli-version: "3.32"
+          cli-version: "3.32.1"
 
       # Same script as a manual deploy.
       - name: Deploy dbt project object

@@ -37,7 +37,7 @@ jobs:
 
       - uses: snowflakedb/snowflake-actions@v3
         with:
-          cli-version: "3.32"
+          cli-version: "3.32.1"
 
       # Rebuilds the cases and dataset if eval_cases.sql changed, uploads the
       # config, starts the run and writes the job summary; doesn't wait.
