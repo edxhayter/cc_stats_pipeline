@@ -5,6 +5,10 @@
 -- sample — none of the files checked so far show anything but a WIN. Flag
 -- as UNKNOWN rather than guess if the real phrasing differs.
 --
+-- A tied limited-overs match ends "{Team} won  (super over)" (two
+-- spaces, no margin). It is recorded as a WIN for that team with
+-- result_margin_type SUPER_OVER and no margin value.
+--
 -- man_of_the_match is resolved to the same player_name int_batting_rows
 -- uses (see seeds/player_name_overrides): the printed name is matched to
 -- the players of that name in the match. When two players of that name
@@ -42,6 +46,7 @@ parsed as (
         source_file_name,
         case
             when result_line ilike '%won by%' then 'WIN'
+            when result_line ilike '%won%(super over)%' then 'WIN'
             when result_line ilike '%draw%' then 'DRAW'
             when result_line ilike '%tied%' then 'TIE'
             -- "Match abandoned" (4 files: rain, after part of an innings)
@@ -52,6 +57,8 @@ parsed as (
         case
             when result_line ilike '%won by%'
                 then trim(regexp_substr(result_line, '^(.*) won by', 1, 1, 'e', 1))
+            when result_line ilike '%won%(super over)%'
+                then trim(regexp_substr(result_line, '^(.*) won\\s', 1, 1, 'e', 1))
             else null
         end as winning_team,
         case
@@ -70,6 +77,7 @@ parsed as (
             when result_line ilike '%won by an innings%' then 'INNINGS'
             when result_line ilike '%won by%' and result_line ilike '%run%' then 'RUNS'
             when result_line ilike '%won by%' and result_line ilike '%wicket%' then 'WICKETS'
+            when result_line ilike '%won%(super over)%' then 'SUPER_OVER'
             else null
         end as result_margin_type,
         trim(regexp_replace(motm_line, '^Man of the match:\\s*', '')) as man_of_the_match

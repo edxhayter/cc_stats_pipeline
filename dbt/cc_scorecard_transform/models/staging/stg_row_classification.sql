@@ -27,6 +27,9 @@ select
     block_type,
     case
         when is_marker_line then null
+        -- Super-over lines get one row_type, which no intermediate model
+        -- selects (see stg_blocks).
+        when block_type = 'super_over' then 'super_over'
         when trimmed_line = '' then 'blank'
         when regexp_like(trimmed_line, '^-+$') then 'divider'
         when block_type = 'match_header' then 'match_header_data'

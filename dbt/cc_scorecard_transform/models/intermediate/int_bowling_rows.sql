@@ -5,7 +5,13 @@
 -- pair (Sri Lanka's two K Mendis, India's two A Sharma) resolves to
 -- whichever of the pair is in that match's XI (from the batting card);
 -- when both are playing, to the override row marked 'bowler'. A name split
--- by team resolves by bowling_team alone. Same valid_from / valid_to bounds
+-- by team resolves by bowling_team alone.
+--
+-- If two bowling rows in one innings share a printed name (Bangladesh's
+-- Saiful and Shoriful Islam, both bowling on 1 Sep 2027), the Nth row by
+-- bowling order takes the Nth candidate (in the XI first, then the 'bowler'
+-- role, then batting position). The scorecard cannot say whose figures are
+-- whose, so this pairing is a convention; it keeps the two rows distinct. Same valid_from / valid_to bounds
 -- as int_batting_rows.
 --
 -- Confirmed fixed-width name column (16 chars, same as batting); the
@@ -44,6 +50,10 @@ with_position as (
         row_number() over (
             partition by source_file_name, block_id order by source_file_row_number
         ) as bowling_position,
+        row_number() over (
+            partition by source_file_name, block_id, player_name
+            order by source_file_row_number
+        ) as same_name_rank,
         split_part(stats_collapsed, ' ', 1) as overs_raw,
         split_part(stats_collapsed, ' ', 2) as maiden_or_dot_raw,
         split_part(stats_collapsed, ' ', 3) as runs_raw,
@@ -73,8 +83,13 @@ innings_context as (
 
 match_xi as (
 
-    select distinct source_file_name, batting_team as team, player_name
+    select
+        source_file_name,
+        batting_team as team,
+        player_name,
+        min(batting_position) as batting_position
     from {{ ref('int_batting_rows') }}
+    group by source_file_name, batting_team, player_name
 
 )
 
@@ -116,8 +131,12 @@ left join match_xi x
     and ic.bowling_team = x.team
     and o.player_name = x.player_name
 -- One override row per bowling row: one in this match's XI first, then the
--- 'bowler' row of a same-team pair.
+-- 'bowler' row of a same-team pair, then batting position. The Nth bowling
+-- row of a shared printed name takes the Nth candidate (see header).
 qualify row_number() over (
     partition by p.source_file_name, p.block_id, p.bowling_position
-    order by (x.player_name is not null) desc, (o.role = 'bowler') desc nulls last
-) = 1
+    order by (x.player_name is not null) desc, (o.role = 'bowler') desc nulls last, x.batting_position
+) = least(
+    p.same_name_rank,
+    count(*) over (partition by p.source_file_name, p.block_id, p.bowling_position)
+)
