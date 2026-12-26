@@ -30,7 +30,9 @@ models:
       - name: block_type
         description: >
           NULL for marker lines themselves. For every other line, one of
-          match_header / batting / bowling / result. Never "unknown" in
+          match_header / batting / bowling / result / super_over. super_over
+          marks the extra batting and bowling blocks of a tied match; the
+          intermediate layer ignores them. Never "unknown" in
           practice against all 173 files currently loaded — warn (not
           error) if that ever changes, since a new file uploaded with an
           unrecognized format variant shouldn't block the whole build,
@@ -38,7 +40,7 @@ models:
         tests:
           - accepted_values:
               arguments:
-                values: ['match_header', 'batting', 'bowling', 'result']
+                values: ['match_header', 'batting', 'bowling', 'result', 'super_over']
               config:
                 severity: warn
                 where: "block_type is not null"
@@ -54,7 +56,7 @@ models:
           NULL for marker lines. Otherwise one of: blank, divider,
           match_header_data, result_data, batting_header, batting_data,
           extras, total, bowling_header, bowling_data, fow_header,
-          fow_data. Validated against all 173 files currently loaded —
+          fow_data, super_over (every line of a super-over block). Validated against all 173 files currently loaded —
           every non-marker line gets classified, none fall through to
           NULL. Warn (not error) if an unrecognized format variant
           shows up later.
@@ -74,6 +76,7 @@ models:
                   - bowling_data
                   - fow_header
                   - fow_data
+                  - super_over
               config:
                 severity: warn
                 where: "row_type is not null"

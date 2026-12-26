@@ -25,7 +25,11 @@ seeds:
 
       Rows cover one season (valid_from / valid_to, April to March)
       because players change teams between seasons and nobody tracks
-      every move. When a new season's scorecards arrive, last season's rows
+      every move. If one match breaks the season's
+      position rule (Kusal Mendis at 5 in the 2027 Asia Trophy Super Four,
+      or a third Bangladesh S Islam on 1 Sep 2027), the season is split
+      into date ranges that do not overlap, with the exception in its own
+      range. When a new season's scorecards arrive, last season's rows
       no longer apply, so tests/assert_player_name_clashes_resolved.sql
       flags every shared name until rows for the new season are added from
       that season's evidence (same player_name if it's clearly the same

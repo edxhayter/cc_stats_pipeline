@@ -76,11 +76,12 @@ models:
         description: >
           International series: matches between the same two teams in the
           same format (TEST, ODI, T20I) with no more than 30 days between
-          consecutive matches. Null for domestic matches.
+          consecutive matches. Null for domestic and tournament matches
+          (for example the Asia Trophy).
         tests:
           - not_null:
               config:
-                where: "match_format in ('TEST', 'ODI', 'T20I')"
+                where: "competition_name in ('Test Match', 'One Day International', '20 Over International')"
       - name: series_name
         description: >
           First match's home team v away team, format and month, e.g.

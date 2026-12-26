@@ -52,7 +52,9 @@ models:
                 severity: warn
       - name: result_margin_type
         description: >
-          RUNS / WICKETS / INNINGS, null for non-WIN results. INNINGS
+          RUNS / WICKETS / INNINGS / SUPER_OVER, null for non-WIN results.
+          SUPER_OVER: a tied match won in a super over; result_margin_value
+          is null. INNINGS
           ("won by an innings and N runs") was a real discovery — an FC
           match where the winning team's single innings outscored the
           opponent's two completed innings combined, so they never bat
@@ -61,7 +63,7 @@ models:
         tests:
           - accepted_values:
               arguments:
-                values: ['RUNS', 'WICKETS', 'INNINGS']
+                values: ['RUNS', 'WICKETS', 'INNINGS', 'SUPER_OVER']
               config:
                 severity: warn
                 where: "result_margin_type is not null"

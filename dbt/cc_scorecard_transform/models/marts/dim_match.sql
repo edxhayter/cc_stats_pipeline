@@ -7,6 +7,9 @@
 -- teams in the same format, with no more than 30 days between consecutive
 -- matches. Derived rather than read from competition_variant, which can be
 -- wrong ("Only" on the first of three ODIs). Domestic matches have no series.
+-- Tournament matches (for example the Asia Trophy, an ODI tournament) have
+-- no series either: only bilateral matches, whose competition_name is the
+-- format's own name, are grouped.
 
 with matches as (
 
@@ -55,6 +58,7 @@ series_breaks as (
         end as starts_series
     from matches
     where match_format in ('TEST', 'ODI', 'T20I')
+        and competition_name in ('Test Match', 'One Day International', '20 Over International')
 
 ),
 
